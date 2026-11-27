@@ -32,43 +32,6 @@ const COURT_COMPONENT = "sample-component-court";
 const page = document.getElementById("page");
 const HOME_HTML = page.innerHTML;
 
-const TICKER_ITEMS = [
-  "first dispute settled live on mainnet",
-  "court never touches the money",
-  "escrow executes the ruling",
-  "caller rule accepts exactly one component",
-  "draw recomputable from published inputs",
-  "ruling, appeal, or bounded fallback",
-  "loser pays from principal",
-];
-
-const FAQ_ITEMS = [
-  {
-    q: "Who decides a dispute?",
-    a: "Three bonded strangers, drawn from a pool of jurors who posted a bond. The majority rules: pay, refund, or split. A tie goes to appeal with seven jurors, funded by the appellant.",
-  },
-  {
-    q: "What does the court hold?",
-    a: "Nothing. The court holds no money and no vault. It issues a ruling, and the escrow's own ownerless code moves its own vault. The court only ever receives the buckets the escrow returns.",
-  },
-  {
-    q: "What does a juror post, and what does a juror earn?",
-    a: "A juror posts a bond of at least 30,000 micro-Tari, which is twice the largest juror fee times the panel size. A juror earns 5,000 micro-Tari per dispute. A juror who votes against the majority forfeits bond to the majority jurors.",
-  },
-  {
-    q: "What if a juror disappears?",
-    a: "A juror who commits but never reveals is replaced by a new draw. The replacement draw commits a new future epoch at the moment the failure is recorded. If quorum still fails after one replacement draw, the bounded no-ruling fallback closes the dispute and unfreezes the escrow.",
-  },
-  {
-    q: "Can I check a ruling myself?",
-    a: "Yes. Every dispute page is a proof page. It shows the draw inputs with a recompute button, the evidence hashes with a live check, and the caller rule. Change one draw input and watch the panel change. Change one byte of evidence and watch the hash check fail.",
-  },
-  {
-    q: "Is this live on chain yet?",
-    a: "Yes. Dispute #0 ran live on Tari mainnet on 27 November 2026: three jurors drew, committed, revealed, and ruled refund 3 to 0, and the payment escrow executed the ruling. The payer got 485,000 micro-Tari back. The full record, with every transaction hash, is on the live dispute page. The parties were test accounts run by the team, disclosed as such. The other disputes on this site are samples, labelled on every page.",
-  },
-];
-
 function esc(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -97,30 +60,6 @@ function liveNote(text) {
 function statusPill(status) {
   if (status === "settled") return `<span class="rui-pill green">Settled</span>`;
   return `<span class="rui-pill amber">${esc(status)}</span>`;
-}
-
-// ----- home widgets -----
-
-function initHome() {
-  const track = document.getElementById("tickerTrack");
-  if (track) {
-    const items = TICKER_ITEMS.map((t) => `<span><b>&#10003;</b>${esc(t)}</span>`).join("");
-    track.innerHTML = items + items;
-  }
-  const faqCard = document.getElementById("faqCard");
-  if (faqCard) {
-    faqCard.innerHTML = FAQ_ITEMS.map(
-      (item) => `<div class="rui-accordion-item">
-        <button class="rui-accordion-q" type="button">${esc(item.q)}<span class="pm">+</span></button>
-        <div class="rui-accordion-a"><p>${esc(item.a)}</p></div>
-      </div>`,
-    ).join("");
-    faqCard.querySelectorAll(".rui-accordion-q").forEach((button) => {
-      button.addEventListener("click", () => {
-        button.parentElement.classList.toggle("open");
-      });
-    });
-  }
 }
 
 function scrollToSection(id) {
@@ -237,7 +176,7 @@ function renderLive() {
 
         <div class="rui-card mt-24">
           <h3>Timeline, epoch by epoch</h3>
-          <table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th><th>Fee</th></tr></thead><tbody>${timelineRows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th><th>Fee</th></tr></thead><tbody>${timelineRows}</tbody></table></div>
           <p class="sec-note" style="margin-top: 12px;">The draw ran only in the locked epoch, commits only up to the deadline epoch, reveals only in the reveal epoch, and settle only once the reveal window had passed. Early attempts were refused by the court, and each refusal is visible in the driver log.</p>
         </div>
 
@@ -795,7 +734,7 @@ function renderJuror() {
         </div>
         <div class="rui-card mt-24">
           <h3>How it works</h3>
-          <div class="steps mt-16">
+          <div class="card-steps mt-16">
             <div class="step-card"><div class="num">1</div><h3>Register and post bond</h3><p>One slot per address, bond at or above the floor, held in the court vault.</p></div>
             <div class="step-card"><div class="num">2</div><h3>Get drawn</h3><p>Only drawn jurors can vote, and only once per dispute.</p></div>
             <div class="step-card"><div class="num">3</div><h3>Commit, then reveal</h3><p>Commit a hash of your vote and salt, then reveal. A juror who never reveals is replaced, and the replacement draw commits a new future epoch.</p></div>
@@ -1095,7 +1034,6 @@ function route() {
   const name = parts[0] || "";
   if (name === "" ) {
     page.innerHTML = HOME_HTML;
-    initHome();
     setActiveNav("home");
     return;
   }
@@ -1130,7 +1068,6 @@ function route() {
     return;
   }
   page.innerHTML = HOME_HTML;
-  initHome();
   setActiveNav("home");
 }
 
@@ -1162,5 +1099,4 @@ document.addEventListener("click", (event) => {
   document.getElementById("navMenu").classList.remove("open");
 });
 
-initHome();
 route();

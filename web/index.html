@@ -1,242 +1,464 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="verdict">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Verdict, the Ootle jury court</title>
 <meta name="description" content="When an Ootle escrow deal goes wrong, three bonded strangers rule it and the loser pays. The court never touches the money.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@4.12.24/dist/full.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          paper: "#FAFAFA",
+          ink: "#000000",
+          lime: "#BCFF2F",
+          mist: "#F2F2F2",
+        },
+        fontFamily: {
+          sans: ["OKXSans", "apple-system", "BlinkMacSystemFont", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Arial", "sans-serif"],
+          mono: ["JetBrains Mono", "ui-monospace", "SF Mono", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
+        },
+      },
+    },
+  };
+</script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @font-face { font-family: "OKXSans"; font-style: normal; font-weight: 200; font-display: swap; src: url("https://www.okx.com/cdn/assets/okfe/libs/fonts/OKX_Sans/Thin.woff2") format("woff2"); }
+  @font-face { font-family: "OKXSans"; font-style: normal; font-weight: 300; font-display: swap; src: url("https://www.okx.com/cdn/assets/okfe/libs/fonts/OKX_Sans/Light.woff2") format("woff2"); }
+  @font-face { font-family: "OKXSans"; font-style: normal; font-weight: 400; font-display: swap; src: url("https://www.okx.com/cdn/assets/okfe/libs/fonts/OKX_Sans/Regular.woff2") format("woff2"); }
+  @font-face { font-family: "OKXSans"; font-style: normal; font-weight: 500; font-display: swap; src: url("https://www.okx.com/cdn/assets/okfe/libs/fonts/OKX_Sans/Medium.woff2") format("woff2"); }
+  @font-face { font-family: "OKXSans"; font-style: normal; font-weight: 600; font-display: swap; src: url("https://www.okx.com/cdn/assets/okfe/libs/fonts/OKX_Sans/Bold.woff2") format("woff2"); }
+  [data-theme="verdict"] {
+    --p: 93% 0.23 127;
+    --pc: 0% 0 0;
+    --s: 95.5% 0 0;
+    --sc: 0% 0 0;
+    --a: 22% 0 0;
+    --ac: 100% 0 0;
+    --n: 0% 0 0;
+    --nc: 100% 0 0;
+    --b1: 100% 0 0;
+    --b2: 98.7% 0 0;
+    --b3: 95.5% 0 0;
+    --bc: 0% 0 0;
+    --su: 68% 0.16 155;
+    --suc: 100% 0 0;
+    --rounded-box: 1.25rem;
+    --rounded-btn: 0.8rem;
+    --rounded-badge: 999px;
+    --border-btn: 1.5px;
+  }
+  h1, h2, h3 { font-weight: 700; }
+  ::selection { background: #BCFF2F; color: #000000; }
+</style>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="rare-ui.css">
 </head>
 <body>
 
-<div class="navwrap">
-  <div class="nav">
-    <a class="brand" href="#/" aria-label="Verdict home"><span class="mark">v</span>Verdict</a>
-    <nav aria-label="Main">
-      <a href="#/" data-nav="home">Home</a>
-      <a href="#/app" data-nav="app">App</a>
-      <a href="#/app" data-nav="disputes">Disputes</a>
-      <a href="#/simulate" data-nav="simulate">Simulate</a>
-      <a href="#/" data-home-section="how">How it works</a>
-      <a href="#/" data-home-section="faq">FAQ</a>
-    </nav>
-    <a class="cta" href="#/open">Open a dispute</a>
-    <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false">&#9776;</button>
+<header class="sticky top-0 z-40 bg-white/95 shadow-sm backdrop-blur">
+  <div class="navbar mx-auto w-full max-w-6xl px-4 sm:px-6">
+    <div class="navbar-start">
+      <button class="nav-toggle btn btn-ghost btn-square lg:hidden" type="button" aria-label="Open menu" aria-expanded="false">&#9776;</button>
+      <a class="flex items-center gap-2" href="#/" aria-label="Verdict home">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#BCFF2F]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0L5 7z"/><path d="M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7z"/><path d="M8 21h8"/></svg></span>
+        <span class="text-xl font-bold tracking-tight">VERDICT</span>
+        <span class="badge badge-outline font-mono text-[10px] hidden sm:inline-flex">TARI MAINNET</span>
+      </a>
+    </div>
+    <div class="navbar-center hidden lg:flex">
+      <ul class="menu menu-horizontal px-1 font-semibold">
+        <li><a href="#/" data-home-section="how">How it works</a></li>
+        <li><a href="#/" data-home-section="escrows">Escrows</a></li>
+        <li><a href="#/" data-home-section="ruling">Live ruling</a></li>
+        <li><a href="#/simulate" data-nav="simulate">Simulate</a></li>
+        <li><a href="#/" data-home-section="faq">FAQ</a></li>
+      </ul>
+    </div>
+    <div class="navbar-end gap-2">
+      <a class="btn btn-ghost hidden md:inline-flex" href="#/app">The app</a>
+      <a class="btn btn-primary shadow-md" href="#/open">Open a dispute</a>
+    </div>
   </div>
   <div class="nav-menu" id="navMenu">
-    <a href="#/">Home</a>
-    <a href="#/app">App</a>
+    <a href="#/" data-home-section="how">How it works</a>
+    <a href="#/" data-home-section="escrows">Escrows</a>
+    <a href="#/" data-home-section="ruling">Live ruling</a>
     <a href="#/app">Disputes</a>
     <a href="#/simulate">Simulate</a>
-    <a href="#/" data-home-section="how">How it works</a>
     <a href="#/" data-home-section="faq">FAQ</a>
     <a class="cta-link" href="#/open">Open a dispute</a>
   </div>
-</div>
+</header>
 
 <main id="page">
-  <header class="hero">
-    <div class="hero-inner">
-      <div>
-        <p class="eyebrow">The Ootle jury court, Tari November Build Contest</p>
-        <h1>Three bonded strangers rule. <span class="blue">The loser pays.</span></h1>
-        <p class="subhead">The court never touches the money. The escrow executes the ruling.</p>
-        <p class="trust">Ownerless court and ownerless escrows. Every ruling is recomputable from published inputs.</p>
-        <div class="btns">
-          <a class="rui-btn" href="#/open">Open a dispute</a>
-          <a class="rui-btn rui-btn-ghost" href="#/" data-home-section="how">See how it works</a>
+  <header id="top" class="bg-black text-white overflow-hidden">
+    <div class="hero-content mx-auto max-w-6xl px-4 sm:px-6 flex-col gap-12 lg:flex-row lg:items-start pb-14 pt-12 lg:pb-20 lg:pt-16">
+      <div class="max-w-xl text-center lg:text-left">
+        <span class="badge badge-lg bg-[#BCFF2F] text-black border-none font-semibold"><span class="relative flex h-2 w-2 mr-1"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-black opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-black"></span></span>Live on mainnet &middot; first ruling settled</span>
+        <h1 class="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.05] mt-6">Three bonded strangers rule. <span class="text-[#BCFF2F]">The loser pays.</span></h1>
+        <p class="text-lg text-white/70 mt-6">Verdict is a bonded-jury court that plugs into escrows on Tari Ootle. When a payer and a payee disagree, three jurors drawn at random stake their own money, vote in secret, and the escrow itself carries out the ruling. The court never holds a single coin.</p>
+        <div class="flex flex-wrap gap-3 justify-center lg:justify-start mt-8">
+          <a class="btn btn-primary btn-lg" href="#/open">Open a dispute</a>
+          <a class="btn btn-lg border-white/40 text-white hover:bg-white hover:text-black" href="#/" data-home-section="ruling">Read the first ruling</a>
+        </div>
+        <div class="flex items-center gap-3 justify-center lg:justify-start mt-8">
+          <div class="avatar-group -space-x-3">
+            <div class="avatar"><div class="w-10 rounded-full bg-[#BCFF2F] text-black flex items-center justify-center font-bold text-sm">J1</div></div>
+            <div class="avatar"><div class="w-10 rounded-full bg-white text-black flex items-center justify-center font-bold text-sm">J2</div></div>
+            <div class="avatar"><div class="w-10 rounded-full bg-[#242424] text-white ring-1 ring-white/30 flex items-center justify-center font-bold text-sm">J3</div></div>
+            <div class="avatar"><div class="w-10 rounded-full bg-transparent text-white ring-1 ring-white/30 flex items-center justify-center font-bold text-sm">+</div></div>
+          </div>
+          <p class="text-sm text-white/70">Every juror bonds <span class="font-mono font-bold text-white">30,000 &micro;Tari</span> before they can sit.</p>
         </div>
       </div>
-      <div class="ruling-card" aria-label="Live ruling on Tari mainnet">
-        <span class="corner tl"></span><span class="corner tr"></span>
-        <span class="corner bl"></span><span class="corner br"></span>
-        <div class="rc-head">
-          <span class="rc-title">Dispute #0, payment escrow</span>
-          <span class="rui-pill green">Settled, live</span>
+      <div class="w-full max-w-md mx-auto lg:mx-0 relative">
+        <div class="card bg-[#121212] ring-1 ring-white/10 shadow-2xl">
+          <div class="card-body">
+            <div class="flex items-center justify-between gap-3">
+              <span class="font-mono text-sm tracking-widest text-white/50">CASE FILE &middot; DISPUTE #0</span>
+              <span class="badge badge-success">SETTLED</span>
+            </div>
+            <h2 class="text-2xl font-bold mt-4">Ruling: Refund</h2>
+            <p class="font-mono text-white/40">epoch 39571</p>
+            <div class="my-4 h-px bg-white/10"></div>
+            <div class="space-y-3 text-sm">
+              <div class="flex justify-between gap-4"><span class="text-white/50">Escrow</span><span class="font-semibold text-right">Payment escrow</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">In dispute</span><span class="font-semibold text-right">500,000 &micro;Tari</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">Refunded to payer</span><span class="font-semibold text-right text-[#BCFF2F]">485,000 &micro;Tari</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">Juror fees</span><span class="font-semibold text-right">5,000 &times; 3 &middot; claimed</span></div>
+            </div>
+            <p class="text-white/70 text-sm mt-4">The payee never marked the work delivered. All three jurors voted refund, and the escrow paid out on its own, no admin, no appeal to a help desk.</p>
+            <div class="card-actions mt-5">
+              <a class="btn btn-primary btn-block" href="#/" data-home-section="ruling">See the full record</a>
+            </div>
+          </div>
         </div>
-        <div class="rc-amount">485,000 <small>micro-Tari back to the payer</small></div>
-        <div class="rc-row"><span class="k">Panel</span><span class="v">3 jurors drawn</span></div>
-        <div class="rc-row"><span class="k">Ruling</span><span class="v">Refund, 3 to 0</span></div>
-        <div class="rc-row"><span class="k">Juror fees</span><span class="v">15,000, claimed by the three jurors</span></div>
-        <div class="rc-row"><span class="k">Vault</span><span class="v">Escrow executed the ruling</span></div>
-        <div class="rc-votes">
-          <span class="rc-vote refund">Juror 1: refund</span>
-          <span class="rc-vote refund">Juror 2: refund</span>
-          <span class="rc-vote refund">Juror 3: refund</span>
+        <div class="hidden md:flex absolute -bottom-6 -left-3 items-center gap-3 rounded-2xl bg-[#1A1A1A] ring-1 ring-white/10 px-4 py-3 shadow-2xl">
+          <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#31bd65] text-white font-bold">&#10003;</span>
+          <span>
+            <span class="block text-sm font-bold">Settle transaction confirmed</span>
+            <span class="block font-mono text-xs text-white/50">81c99091&hellip;</span>
+          </span>
         </div>
-        <p class="rc-foot">Live on Tari mainnet, 27 November 2026. The payee never marked the work delivered. The parties are test accounts run by the team. <a href="#/live">See the full record &rarr;</a></p>
       </div>
     </div>
   </header>
 
-  <div class="rui-ticker" aria-hidden="true">
-    <div class="rui-ticker-track" id="tickerTrack"></div>
-  </div>
-
-  <section class="section tight" id="live">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Live on Tari mainnet.</h2>
-        <p class="sec-note">Dispute #0 ran on the real court and the real payment escrow, 27 November 2026. Every address and transaction below is on chain.</p>
+  <section class="mx-auto max-w-6xl px-4 sm:px-6 py-10">
+    <div class="stats stats-vertical sm:stats-horizontal w-full bg-white shadow-lg ring-1 ring-black/5">
+      <div class="stat">
+        <div class="stat-title font-semibold">Templates on mainnet</div>
+        <div class="stat-value">3</div>
+        <div class="stat-desc">Court + two escrows, all live</div>
       </div>
-      <div class="rui-card">
-        <div class="fact-grid">
-          <div class="fact"><div class="k">Court template</div><div class="v mono">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</div></div>
-          <div class="fact"><div class="k">Court component</div><div class="v mono">component_c10f3cdd3dca1a72aa193541085ddf0371ba9714911b69787c05d8c55964eeb8</div></div>
-          <div class="fact"><div class="k">Payment escrow template</div><div class="v mono">template_8cdf3c6c92f4c5454b9866a5b77621227153d76df9169b43030cad052cf32f0a</div></div>
-          <div class="fact"><div class="k">Escrow component</div><div class="v mono">component_f691739dd1aeeece373c8a8b8a91bd22ba2a4f11e47d31a48709e6e091d0ec4d</div></div>
-          <div class="fact"><div class="k">Milestone escrow template</div><div class="v mono">template_7f4f64ae9fd2e0f3b1062071fe6c169feb84c671c2b0cafda882ba82b1f07262</div></div>
-          <div class="fact"><div class="k">Principal</div><div class="v">500,000 &micro;T</div></div>
-          <div class="fact"><div class="k">Ruling</div><div class="v">Refund, 3 to 0</div></div>
-          <div class="fact"><div class="k">Settle record</div><div class="v mono">81c99091</div></div>
+      <div class="stat">
+        <div class="stat-title font-semibold">Juror bond</div>
+        <div class="stat-value">30,000 &micro;Tari</div>
+        <div class="stat-desc">Staked by every juror, every case</div>
+      </div>
+      <div class="stat">
+        <div class="stat-title font-semibold">First dispute</div>
+        <div class="stat-value">Settled</div>
+        <div class="stat-desc">Refund &middot; payer made whole minus fees</div>
+      </div>
+      <div class="stat">
+        <div class="stat-title font-semibold">Funds the court holds</div>
+        <div class="stat-value">0</div>
+        <div class="stat-desc">The escrow executes every ruling itself</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="scroll-mt-24 py-16 lg:py-20">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <span class="badge badge-outline font-mono text-[11px]">THE PROCESS</span>
+      <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 mt-4">
+        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight">From disagreement to ruling, in five steps</h2>
+        <p class="max-w-sm text-black/70">No platform staff, no private messages, no screenshots as evidence of anything. The chain runs the whole case.</p>
+      </div>
+      <ul class="steps w-full font-semibold mt-10">
+        <li class="step step-primary">Open</li>
+        <li class="step step-primary">Bond</li>
+        <li class="step step-primary">Draw</li>
+        <li class="step step-primary">Vote</li>
+        <li class="step step-primary">Settle</li>
+      </ul>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mt-8">
+        <div class="card bg-white shadow-md ring-1 ring-black/5">
+          <div class="card-body">
+            <span class="badge badge-lg bg-[#BCFF2F] text-black font-mono font-bold border-none">1</span>
+            <h3 class="card-title mt-2">Open</h3>
+            <p class="text-black/70">Either side freezes the escrow and files the dispute. The money stops moving until there is a ruling.</p>
+          </div>
         </div>
-        <table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th></tr></thead><tbody>
-          <tr><td>Dispute opened</td><td>39566</td><td class="mono">7acf7943504dbeda6238bf42729824ac30dbbe39713770c6fa20d201090e8a92</td></tr>
-          <tr><td>Jury drawn</td><td>39568</td><td class="mono">319913fd</td></tr>
-          <tr><td>Votes committed</td><td>by 39569</td><td class="mono">a802aea7, 31190404, cb51df6a</td></tr>
-          <tr><td>Votes revealed</td><td>39570</td><td class="mono">dcaa3191, befcd9d8, 0c28e581</td></tr>
-          <tr><td>Settled</td><td>from 39571</td><td class="mono">81c99091</td></tr>
-        </tbody></table>
-        <p class="sec-note" style="margin-top: 16px;">The payer got 485,000 micro-Tari back, the principal less the 15,000 juror fees, paid first. Each juror claimed 5,000. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute. <a href="#/live">See the full record &rarr;</a></p>
-      </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>The court never touches the money.</h2>
-        <p class="sec-note">A freelancer and a client lock money in an Ootle escrow. The deal goes wrong, the client goes silent, or the freelancer disappears. Either side opens a dispute, three bonded strangers rule it, and the escrow's own code moves its own vault. The court issues the ruling and nothing else.</p>
-      </div>
-      <div class="court-flow">
-        <div class="court-step"><div class="disc">1</div><h3>Open a dispute</h3><div class="tag">either side, one dispute</div><p>Either side opens a dispute and the escrow freezes its own vault, so nothing moves while the court rules.</p></div>
-        <div class="court-step"><div class="disc">2</div><h3>Post the evidence</h3><div class="tag">up to 3 items per side</div><p>Each item is bound by its SHA-256 hash. Posted evidence cannot change, and the page checks the hash at display time.</p></div>
-        <div class="court-step"><div class="disc">3</div><h3>Draw the jury</h3><div class="tag">future epoch hash</div><p>Three bonded strangers, drawn from a future epoch hash nobody could predict when the dispute opened.</p></div>
-        <div class="court-step"><div class="disc">4</div><h3>Vote in secret</h3><div class="tag">commit, then reveal</div><p>Jurors commit a hash of their vote first, then reveal it, so nobody can copy another juror's vote.</p></div>
-        <div class="court-step"><div class="disc">5</div><h3>The escrow executes</h3><div class="tag">indirect form</div><p>The court issues the ruling. The escrow's own ownerless code moves its own vault, and its settlement method accepts calls from exactly one component: the court.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section tight">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Eight rules the court cannot break.</h2>
-        <p class="sec-note">The invariants, in plain language. Each one is checked by engine tests in the repo.</p>
-      </div>
-      <div class="cols-2">
-        <div class="plain-card"><span class="num">01</span><h3>The vault moves only inside the escrow</h3><p>Only on a ruling delivered through execute_ruling, and only when the court calls it. Never on a single vote, never by the court directly.</p></div>
-        <div class="plain-card"><span class="num">02</span><h3>One vote per drawn juror</h3><p>A juror votes at most once per dispute, and only if drawn for it.</p></div>
-        <div class="plain-card"><span class="num">03</span><h3>Every path conserves micro-Tari</h3><p>Settlement never pays out more than the escrow holds. Dust is resolved by largest remainder.</p></div>
-        <div class="plain-card"><span class="num">04</span><h3>A ruling executes at most once</h3><p>Settle once, and the second call is refused by the court and by the escrow.</p></div>
-        <div class="plain-card"><span class="num">05</span><h3>Evidence cannot change</h3><p>An evidence hash, once posted, cannot be changed.</p></div>
-        <div class="plain-card"><span class="num">06</span><h3>The draw is recomputable</h3><p>Anyone can re-derive the panel from the published inputs: future epoch hash, pool list, dispute id, round.</p></div>
-        <div class="plain-card"><span class="num">07</span><h3>No owner anywhere</h3><p>No owner, no admin method, no upgrade, on the court or either escrow. Ownerlessness is what makes the caller rule absolute.</p></div>
-        <div class="plain-card"><span class="num">08</span><h3>The court can always be exited</h3><p>Ruling, appeal, or bounded no-ruling fallback. Money is never frozen forever.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section tight" id="why">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Why only Tari.</h2>
-        <p class="sec-note">Verdict depends on Ootle features no other chain carries the same way. Each one gets one sentence and a link to the proof.</p>
-      </div>
-      <div class="why-row"><span class="n">1</span><div><h3>Caller-component access rules</h3><p>The escrow accepts settlement calls from exactly one component, the court, enforced by the caller-component rule.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/milestone-escrow/src/lib.rs">Milestone escrow source &rarr;</a></div></div>
-      <div class="why-row"><span class="n">2</span><div><h3>The owner-bypass trap</h3><p>An owned component's owner can bypass its own rules, so only an ownerless escrow makes the caller rule absolute, proven by the owned-twin test.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/verdict/tests/indirect_form.rs">Owned-twin test &rarr;</a></div></div>
-      <div class="why-row"><span class="n">3</span><div><h3>Epoch hashes as a fairness source</h3><p>The draw commits to a future epoch hash that nobody knows at open, so nobody can grind the panel by opening disputes until they get a friendly jury.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/verdict/src/lib.rs">Court source, draw_jury &rarr;</a></div></div>
-      <div class="why-row"><span class="n">4</span><div><h3>Vaults that belong to their component</h3><p>A vault moves only inside its own component's code, which is why the escrow executes the ruling and the court never touches the money.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/docs/ADAPTER-SPEC.md">Adapter spec &rarr;</a></div></div>
-      <div class="why-row"><span class="n">5</span><div><h3>The engine that enforces all of it</h3><p>Every rule above is enforced by the Ootle engine in tests, not by a promise in a document.</p><a class="proof" href="https://github.com/Jayanng/verdict/actions">Test runs on GitHub &rarr;</a></div></div>
-    </div>
-  </section>
-
-  <section class="section tight">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Honest limits.</h2>
-        <p class="sec-note">What Verdict does not do, stated on the page, not hidden.</p>
-      </div>
-      <div class="cols-2">
-        <div class="plain-card"><h3>The court never touches the money</h3><p>The escrow's own ownerless code executes rulings. The caller rule is readable on chain.</p></div>
-        <div class="plain-card"><h3>Two of three jurors can collude</h3><p>The unknowable future-epoch draw, bonds, commit-reveal, and the appeal are the mitigations. In a small pool the panel is known after the draw.</p></div>
-        <div class="plain-card"><h3>Evidence is public and off chain</h3><p>Hashes bind content, availability is not guaranteed. Jurors may refuse to arbitrate.</p></div>
-        <div class="plain-card"><h3>No audit</h3><p>Engine tests plus simulation parity tests are the verification standard.</p></div>
-        <div class="plain-card"><h3>The court can always be exited</h3><p>It never holds money hostage.</p></div>
-        <div class="plain-card"><h3>AI-agent-assisted build, disclosed</h3><p>The build used AI assistance, disclosed alongside test counts in the repo and the submission post.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section tight" id="how">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>How it works.</h2>
-        <p class="sec-note">Six steps, from a stuck deal to a ruling the escrow executes.</p>
-      </div>
-      <div class="steps">
-        <div class="step-card"><div class="num">1</div><h3>Open the dispute</h3><p>Either side opens it. The escrow freezes its own vault, and the draw locks to a future epoch.</p></div>
-        <div class="step-card"><div class="num">2</div><h3>Post the evidence</h3><p>Up to 3 items per side, each with a SHA-256 hash, a location, and a byte length. Posted means posted.</p></div>
-        <div class="step-card"><div class="num">3</div><h3>Draw the jury</h3><p>In the locked epoch only, three bonded strangers are drawn from the frozen pool by the future epoch hash.</p></div>
-        <div class="step-card"><div class="num">4</div><h3>Commit, then reveal</h3><p>Each juror commits a hash of their vote and salt, then reveals. A juror who never reveals is replaced.</p></div>
-        <div class="step-card"><div class="num">5</div><h3>The majority rules</h3><p>Pay, refund, or split. A tie goes to appeal with seven jurors, funded by the appellant.</p></div>
-        <div class="step-card"><div class="num">6</div><h3>The escrow executes</h3><p>The court calls execute_ruling once with the outcome and the amounts pair, the escrow moves its own vault and returns both buckets, and the fees come out of the payer bucket before the payer is paid. If quorum fails, the bounded no-ruling fallback closes the dispute and unfreezes the escrow.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section tight" id="faq">
-    <div class="wrap">
-      <div class="faq-layout">
-        <div>
-          <h2>Questions, answered plainly.</h2>
-          <p class="sec-note">If your question is not here, the proof page lets you check the rules yourself: recompute a draw, hash a piece of evidence, or call the settlement method as a stranger and watch it refuse.</p>
+        <div class="card bg-white shadow-md ring-1 ring-black/5">
+          <div class="card-body">
+            <span class="badge badge-lg bg-[#BCFF2F] text-black font-mono font-bold border-none">2</span>
+            <h3 class="card-title mt-2">Bond</h3>
+            <p class="text-black/70">Jurors put up 30,000 &micro;Tari of their own money to sit on a panel. Rule carelessly and it costs you.</p>
+          </div>
         </div>
-        <div class="faq-card" id="faqCard"></div>
+        <div class="card bg-white shadow-md ring-1 ring-black/5">
+          <div class="card-body">
+            <span class="badge badge-lg bg-[#BCFF2F] text-black font-mono font-bold border-none">3</span>
+            <h3 class="card-title mt-2">Draw</h3>
+            <p class="text-black/70">The panel of three is drawn from a future epoch hash. Nobody picks them, nobody can stack the panel in advance.</p>
+          </div>
+        </div>
+        <div class="card bg-white shadow-md ring-1 ring-black/5">
+          <div class="card-body">
+            <span class="badge badge-lg bg-[#BCFF2F] text-black font-mono font-bold border-none">4</span>
+            <h3 class="card-title mt-2">Vote</h3>
+            <p class="text-black/70">Jurors commit a hidden vote first, then reveal it. Nobody can copy the room or change sides after seeing the others.</p>
+          </div>
+        </div>
+        <div class="card bg-white shadow-md ring-1 ring-black/5 sm:col-span-2 lg:col-span-2">
+          <div class="card-body">
+            <span class="badge badge-lg bg-[#BCFF2F] text-black font-mono font-bold border-none">5</span>
+            <h3 class="card-title mt-2">Settle</h3>
+            <p class="text-black/70">The escrow itself executes the ruling and pays out. Juror fees come off the losing side, so the winner is not charged for being right.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="escrows" class="scroll-mt-24 bg-[#F2F2F2]/60 py-16 lg:py-20">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <span class="badge badge-outline font-mono text-[11px]">PLUGS INTO YOUR ESCROW</span>
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">One court, any escrow that speaks the interface</h2>
+      <p class="max-w-2xl text-black/70 mt-3">An escrow plugs into Verdict with two calls. It keeps custody of its own vault the whole time: Verdict can only ask it to freeze, and later tell it the ruling.</p>
+      <div class="grid md:grid-cols-3 gap-5 mt-10">
+        <div class="card bg-white shadow-lg ring-1 ring-black/5">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F2F2F2]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0L5 7z"/><path d="M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7z"/><path d="M8 21h8"/></svg></span>
+              <span class="badge badge-success">Live</span>
+            </div>
+            <h3 class="card-title mt-4">The Court</h3>
+            <p class="text-black/70">Draws the panel, runs commit and reveal, tallies the ruling and calls the escrow to execute it.</p>
+            <p class="font-mono text-xs text-black/50 break-all mt-2">template_8e6f&hellip;7e5515</p>
+          </div>
+        </div>
+        <div class="card bg-white shadow-lg ring-1 ring-black/5">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F2F2F2]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+              <span class="badge badge-success">Live</span>
+            </div>
+            <h3 class="card-title mt-4">Milestone escrow</h3>
+            <p class="text-black/70">Work paid in stages. A disputed milestone freezes in place while the rest of the agreement carries on.</p>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <span class="badge badge-ghost font-mono text-[11px]">freeze_for_dispute</span>
+              <span class="badge badge-ghost font-mono text-[11px]">execute_ruling</span>
+            </div>
+            <p class="font-mono text-xs text-black/50 break-all mt-2">template_7f4f&hellip;1f07262</p>
+          </div>
+        </div>
+        <div class="card bg-white shadow-lg ring-1 ring-black/5">
+          <div class="card-body">
+            <div class="flex items-center justify-between">
+              <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F2F2F2]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/></svg></span>
+              <span class="badge badge-success">Live</span>
+            </div>
+            <h3 class="card-title mt-4">Payment escrow</h3>
+            <p class="text-black/70">One payment held against delivery. This is the escrow from the first live dispute, settled by refund.</p>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <span class="badge badge-ghost font-mono text-[11px]">freeze_for_dispute</span>
+              <span class="badge badge-ghost font-mono text-[11px]">execute_ruling</span>
+            </div>
+            <p class="font-mono text-xs text-black/50 break-all mt-2">template_8cdf&hellip;cf32f0a</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="ruling" class="scroll-mt-24 py-16 lg:py-20">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <span class="badge badge-outline font-mono text-[11px]">THE COURT RECORD</span>
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">Dispute #0, the first ruling, in full</h2>
+      <p class="max-w-2xl text-black/70 mt-3">A real case, run end to end on Tari mainnet. Every step below happened on chain, in order.</p>
+      <ul class="timeline timeline-vertical lg:timeline-horizontal mt-10">
+        <li>
+          <div class="timeline-start font-mono text-xs">epoch 39566</div>
+          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+          <div class="timeline-end timeline-box">Opened</div>
+          <hr class="bg-[#BCFF2F]">
+        </li>
+        <li>
+          <hr class="bg-[#BCFF2F]">
+          <div class="timeline-start font-mono text-xs">epoch 39568</div>
+          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+          <div class="timeline-end timeline-box">Panel drawn</div>
+          <hr class="bg-[#BCFF2F]">
+        </li>
+        <li>
+          <hr class="bg-[#BCFF2F]">
+          <div class="timeline-start font-mono text-xs">by epoch 39569</div>
+          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+          <div class="timeline-end timeline-box">Votes committed</div>
+          <hr class="bg-[#BCFF2F]">
+        </li>
+        <li>
+          <hr class="bg-[#BCFF2F]">
+          <div class="timeline-start font-mono text-xs">epoch 39570</div>
+          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+          <div class="timeline-end timeline-box">Votes revealed</div>
+          <hr class="bg-[#BCFF2F]">
+        </li>
+        <li>
+          <hr class="bg-[#BCFF2F]">
+          <div class="timeline-start font-mono text-xs">epoch 39571</div>
+          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+          <div class="timeline-end timeline-box">Settled &middot; Refund</div>
+        </li>
+      </ul>
+      <div class="card bg-white shadow-lg ring-1 ring-black/5 mt-10">
+        <div class="overflow-x-auto">
+          <table class="table table-zebra">
+            <tbody>
+              <tr><th class="w-40 font-semibold text-black/60">Status</th><td><span class="badge badge-success">SETTLED</span> <span class="badge badge-primary">RULING: REFUND</span></td></tr>
+              <tr><th class="font-semibold text-black/60">Escrow</th><td>Payment escrow</td></tr>
+              <tr><th class="font-semibold text-black/60">Amount in dispute</th><td>500,000 &micro;Tari (0.5 TARI)</td></tr>
+              <tr><th class="font-semibold text-black/60">Refunded to payer</th><td><span class="bg-[#BCFF2F] px-2 py-0.5 rounded font-semibold">485,000 &micro;Tari</span></td></tr>
+              <tr><th class="font-semibold text-black/60">Juror fees</th><td>5,000 &micro;Tari &times; 3 jurors &middot; all claimed</td></tr>
+              <tr><th class="font-semibold text-black/60">Court component</th><td class="font-mono text-xs sm:text-sm break-all">component_c10f&hellip;eeb8</td></tr>
+              <tr><th class="font-semibold text-black/60">Settle transaction</th><td class="font-mono text-xs sm:text-sm">81c99091&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="text-sm text-black/60 mt-4">The payer got 485,000 micro-Tari back, the principal less the 15,000 juror fees, paid first. Each juror claimed 5,000. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute. <a class="link link-hover font-semibold" href="#/live">See the full record &rarr;</a></p>
+    </div>
+  </section>
+
+  <section class="bg-black text-white py-16 lg:py-20">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <span class="badge font-mono text-[11px] bg-[#BCFF2F] text-black border-none">WHY IT HOLDS UP</span>
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">Built so no one has to be trusted</h2>
+      <div class="grid md:grid-cols-3 gap-5 mt-10">
+        <div class="card bg-white/5 ring-1 ring-white/10">
+          <div class="card-body">
+            <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#BCFF2F]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0L5 7z"/><path d="M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7z"/><path d="M8 21h8"/></svg></span>
+            <h3 class="card-title text-white mt-4">The court never holds the money</h3>
+            <p class="text-white/70">Only the escrow's own code can move its vault, and it answers only to the court's component. A ruling is an instruction the escrow executes, not a transfer anyone can intercept.</p>
+          </div>
+        </div>
+        <div class="card bg-white/5 ring-1 ring-white/10">
+          <div class="card-body">
+            <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#BCFF2F]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span>
+            <h3 class="card-title text-white mt-4">Jurors have skin in the game</h3>
+            <p class="text-white/70">A seat costs a 30,000 &micro;Tari bond. Fees are paid by the losing side, so a juror earns by ruling on the facts, not by pleasing either party.</p>
+          </div>
+        </div>
+        <div class="card bg-white/5 ring-1 ring-white/10">
+          <div class="card-body">
+            <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#BCFF2F]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+            <h3 class="card-title text-white mt-4">No picked panels, no visible votes</h3>
+            <p class="text-white/70">The draw reads a future epoch hash that does not exist when the dispute opens, and votes stay sealed until every juror has committed. Bribery has nothing to grab onto.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="scroll-mt-24 py-16 lg:py-20">
+    <div class="mx-auto max-w-4xl px-4 sm:px-6 text-center">
+      <span class="badge badge-outline font-mono text-[11px]">QUESTIONS</span>
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">Before you open a case</h2>
+      <div class="text-left mt-10 space-y-4">
+        <div class="collapse collapse-plus bg-white shadow-md ring-1 ring-black/5">
+          <input type="radio" name="faq" checked>
+          <div class="collapse-title text-lg font-bold">What is Verdict?</div>
+          <div class="collapse-content"><p>A bonded-jury court for Tari Ootle escrows. When the two sides of an escrow disagree, three bonded strangers are drawn at random, vote in secret, and the escrow carries out their ruling automatically.</p></div>
+        </div>
+        <div class="collapse collapse-plus bg-white shadow-md ring-1 ring-black/5">
+          <input type="radio" name="faq">
+          <div class="collapse-title text-lg font-bold">Which escrows can plug in?</div>
+          <div class="collapse-content"><p>Any escrow that implements the two-call interface, freeze_for_dispute and execute_ruling. Two ship with Verdict and are live on mainnet: a milestone escrow and a payment escrow.</p></div>
+        </div>
+        <div class="collapse collapse-plus bg-white shadow-md ring-1 ring-black/5">
+          <input type="radio" name="faq">
+          <div class="collapse-title text-lg font-bold">How are jurors chosen?</div>
+          <div class="collapse-content"><p>Bonded jurors are drawn from a future epoch hash, so at the moment a dispute opens, nobody, not the parties, not the court, can know or influence who will sit on the panel.</p></div>
+        </div>
+        <div class="collapse collapse-plus bg-white shadow-md ring-1 ring-black/5">
+          <input type="radio" name="faq">
+          <div class="collapse-title text-lg font-bold">What does the loser actually pay?</div>
+          <div class="collapse-content"><p>The juror fees. In dispute #0 the amount was 500,000 &micro;Tari: the payer was refunded 485,000 and the three jurors took 5,000 each, paid from the losing side. The winner is never charged for being right.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="pb-16 lg:pb-20">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <div class="card bg-black text-white shadow-2xl overflow-hidden">
+        <div class="card-body p-8 sm:p-12 lg:flex-row lg:justify-between lg:items-center gap-8">
+          <div>
+            <h2 class="text-3xl sm:text-4xl font-bold tracking-tight">Put your next payment under a ruling.</h2>
+            <p class="text-white/80 mt-3 max-w-xl">Open an escrow with Verdict attached, and a disagreement stops being an argument. It becomes a case, with a panel, a vote and an outcome the chain enforces.</p>
+          </div>
+          <div class="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
+            <a class="btn btn-primary btn-lg" href="#/open">Open a dispute</a>
+            <a class="btn btn-lg border-white/60 text-white hover:bg-white hover:text-black" href="#/" data-home-section="ruling">See dispute #0</a>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 </main>
 
-<footer class="footer">
-  <div class="wrap">
-    <div class="f-grid">
-      <div class="f-brand">
-        <p class="f-name"><span class="mark">v</span>Verdict</p>
-        <p>When an Ootle escrow deal goes wrong, three bonded strangers rule it and the loser pays. The court never touches the money.</p>
-        <p class="f-live"><span class="dot"></span>Dispute #0 settled live on Tari mainnet</p>
-      </div>
-      <div class="cols">
-        <div>
-          <h4>Product</h4>
-          <a href="#/">Home</a>
-          <a href="#/app">Disputes</a>
-          <a href="#/open">Open a dispute</a>
-          <a href="#/juror">Become a juror</a>
-        </div>
-        <div>
-          <h4>Proof</h4>
-          <a href="https://github.com/Jayanng/verdict">Code on GitHub</a>
-          <a href="https://github.com/Jayanng/verdict/blob/main/docs/ADAPTER-SPEC.md">Adapter spec</a>
-          <a href="https://github.com/Jayanng/verdict/blob/main/docs/SETTLEMENT.md">Settlement doc</a>
-          <a href="https://github.com/Jayanng/verdict/actions">Engine tests</a>
-        </div>
-        <div>
-          <h4>On chain</h4>
-          <span class="f-k">Court template</span>
-          <a class="mono" href="#/live">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</a>
-          <span class="f-k">Settle record</span>
-          <a class="mono" href="#/live">81c99091</a>
-        </div>
-      </div>
+<footer class="border-t border-black/10 bg-[#FAFAFA]">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6 grid gap-10 py-12 md:grid-cols-2 lg:grid-cols-5">
+    <div class="lg:col-span-2">
+      <p class="flex items-center gap-2 text-xl font-bold tracking-tight">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#BCFF2F]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0L5 7z"/><path d="M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7z"/><path d="M8 21h8"/></svg></span>
+        VERDICT
+      </p>
+      <p class="text-sm text-black/70 mt-4 max-w-md">A bonded-jury court for Tari Ootle escrows. Three bonded strangers rule, the loser pays, and the escrow itself carries out the sentence.</p>
+      <p class="flex items-center gap-2 text-sm font-semibold mt-4"><span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#31bd65] opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-[#31bd65]"></span></span>Mainnet &middot; court live &middot; dispute #0 settled</p>
+    </div>
+    <div>
+      <h3 class="font-mono text-xs font-bold tracking-widest text-black/50">PRODUCT</h3>
+      <ul class="mt-4 space-y-2 text-sm">
+        <li><a class="link link-hover" href="#/open">Open a dispute</a></li>
+        <li><a class="link link-hover" href="#/app">The app</a></li>
+        <li><a class="link link-hover" href="#/live">Live ruling</a></li>
+        <li><a class="link link-hover" href="#/" data-home-section="faq">FAQ</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3 class="font-mono text-xs font-bold tracking-widest text-black/50">ON CHAIN</h3>
+      <ul class="mt-4 space-y-3 text-xs">
+        <li><span class="block text-black/50">Court template</span><a class="font-mono break-all link link-hover" href="#/live">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</a></li>
+        <li><span class="block text-black/50">Milestone escrow template</span><a class="font-mono break-all link link-hover" href="#/live">template_7f4f64ae9fd2e0f3b1062071fe6c169feb84c671c2b0cafda882ba82b1f07262</a></li>
+        <li><span class="block text-black/50">Payment escrow template</span><a class="font-mono break-all link link-hover" href="#/live">template_8cdf3c6c92f4c5454b9866a5b77621227153d76df9169b43030cad052cf32f0a</a></li>
+        <li><span class="block text-black/50">Dispute #0 settle</span><a class="font-mono break-all link link-hover" href="#/live">81c99091</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3 class="font-mono text-xs font-bold tracking-widest text-black/50">PROJECT</h3>
+      <ul class="mt-4 space-y-2 text-sm">
+        <li><a class="link link-hover" href="https://github.com/Jayanng/verdict" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a class="link link-hover" href="#/" data-home-section="escrows">Escrow interface</a></li>
+        <li><a class="link link-hover" href="#/" data-home-section="how">How it works</a></li>
+      </ul>
     </div>
   </div>
-  <div class="f-strip">
-    <div class="wrap f-strip-inner">
-      <span>UI components: <a href="https://rareui.com">Rare UI</a></span>
+  <div class="bg-black text-white">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6 py-4 flex flex-wrap gap-x-6 gap-y-2 items-center justify-between text-sm">
+      <span>&copy; 2026 Verdict &middot; Built on Tari Ootle</span>
       <span>AI-agent-assisted build, disclosed</span>
-      <span>Dispute #0 is live Tari mainnet data. Sample disputes are labelled on every page.</span>
+      <span class="text-white/70">Dispute #0 is live Tari mainnet data. Sample disputes are labelled on every page.</span>
     </div>
   </div>
 </footer>
