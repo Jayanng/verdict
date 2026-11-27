@@ -5,7 +5,7 @@
 // escrow substates saved in tests/fixtures/, and against the proven
 // mainnet instruction shapes. There is no simulation here.
 
-import { describe, test } from "node:test";
+import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -53,7 +53,7 @@ import {
   disputeStatus,
 } from "../src/live.js";
 import { decodeCourtState, decodePaymentEscrowState } from "../src/state.js";
-import { decodeExecutionResult, chooseFundingPath } from "../src/live-client.js";
+import { decodeExecutionResult, chooseFundingPath, fetchTxResult, waitFinalized, submitAndFinalize } from "../src/live-client.js";
 import { ownerKeyOf } from "../src/address.js";
 import { VOTE_REFUND, VOTE_PAY } from "../src/verdict.js";
 
@@ -399,7 +399,10 @@ describe("indexer response decoding", () => {
 
   test("the court fixture decodes to the live Dispute 0", () => {
     assert.equal(COURT.disputes.length, 1);
-    assert.equal(COURT.jurors.length, 3);
+    // Johnson registered as the 4th juror on 2026-11-27; the fixture
+    // is the live court substate fetched after that registration.
+    assert.equal(COURT.jurors.length, 4);
+    assert.equal(COURT.jurors[3].bond, 30000);
     assert.equal(D0.settled, true);
     assert.equal(D0.outcome, VOTE_REFUND);
     assert.equal(D0.payerAmount, 485000);
@@ -490,5 +493,152 @@ describe("funding path choice", () => {
     };
     assert.equal(chooseFundingPath(balance, 30000), null);
     assert.equal(chooseFundingPath(null, 30000), null);
+  });
+});
+
+describe("resilient finalization tracking", () => {
+  // The bug Johnson hit on 2026-11-27: his juror registration landed
+  // on chain, but the page reported "signal is aborted without reason"
+  // because the indexer fetch aborted after 20 seconds during
+  // finalization polling, and the abort was reported as a failure.
+  // A slow indexer read is not a failure, and a tracking
+  // interruption after submission is never reported as failed.
+  const TX = "ab".repeat(32);
+  const FINALIZED = {
+    Finalized: { final_decision: "Commit", execution_result: "" },
+  };
+  let realFetch;
+
+  const abortError = () => {
+    const error = new Error("signal is aborted without reason");
+    error.name = "AbortError";
+    return error;
+  };
+  const jsonResponse = (obj) => ({ ok: true, json: async () => obj });
+
+  beforeEach(() => {
+    realFetch = globalThis.fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("fetchTxResult retries an aborted read and returns the result", async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls < 3) throw abortError();
+      return jsonResponse(FINALIZED);
+    };
+    const res = await fetchTxResult(TX, "https://indexer-a.ootle.tari.com", {
+      timeoutMs: 50,
+      retries: 3,
+      retryDelayMs: 1,
+    });
+    assert.deepEqual(res, FINALIZED);
+    assert.equal(calls, 3);
+  });
+
+  test("fetchTxResult returns null on 404 and does not retry it", async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return { ok: false, status: 404, text: async () => "not found" };
+    };
+    const res = await fetchTxResult(TX, "https://indexer-a.ootle.tari.com", {
+      timeoutMs: 50,
+      retries: 3,
+      retryDelayMs: 1,
+    });
+    assert.equal(res, null);
+    assert.equal(calls, 1);
+  });
+
+  test("waitFinalized keeps polling through transient fetch failures", async () => {
+    let calls = 0;
+    const statuses = [];
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls === 1) throw abortError();
+      if (calls === 2) return jsonResponse("Pending");
+      return jsonResponse(FINALIZED);
+    };
+    const out = await waitFinalized(TX, {
+      tries: 5,
+      delayMs: 1,
+      fetchTimeoutMs: 50,
+      fetchRetries: 0,
+      onStatus: (text) => statuses.push(text),
+    });
+    assert.deepEqual(out, FINALIZED.Finalized);
+    assert.ok(statuses.some((s) => s.includes("indexer is slow")));
+  });
+
+  test("waitFinalized reports a tracking interruption with the hash, never a raw abort", async () => {
+    globalThis.fetch = async () => {
+      throw abortError();
+    };
+    await assert.rejects(
+      () =>
+        waitFinalized(TX, {
+          tries: 2,
+          delayMs: 1,
+          fetchTimeoutMs: 50,
+          fetchRetries: 0,
+        }),
+      (error) => {
+        assert.equal(error.code, "TRACKING_INTERRUPTED");
+        assert.equal(error.transactionId, TX);
+        assert.ok(error.message.includes(TX));
+        assert.ok(error.message.includes("may still land"));
+        assert.ok(!error.message.includes("signal is aborted"));
+        assert.ok(!/failed/i.test(error.message));
+        return true;
+      },
+    );
+  });
+
+  test("a chain abort is still a real failure, not a tracking interruption", async () => {
+    globalThis.fetch = async () =>
+      jsonResponse({ Finalized: { final_decision: "Abort", abort_details: { reason: "x" } } });
+    await assert.rejects(
+      () => waitFinalized(TX, { tries: 2, delayMs: 1, fetchTimeoutMs: 50, fetchRetries: 0 }),
+      (error) => {
+        assert.match(error.message, /transaction aborted on chain/);
+        assert.notEqual(error.code, "TRACKING_INTERRUPTED");
+        return true;
+      },
+    );
+  });
+
+  test("submitAndFinalize returns trackingInterrupted and shows the full hash, instead of throwing", async () => {
+    const provider = {
+      request: async ({ method }) => {
+        if (method === "tari_createTransactionRequest") return { requestId: "r1" };
+        if (method === "tari_getTransactionRequest") return { status: "approved" };
+        if (method === "tari_submitTransactionRequest") return { transactionId: TX };
+        throw new Error(`unexpected method ${method}`);
+      },
+    };
+    globalThis.fetch = async () => {
+      throw abortError();
+    };
+    const statuses = [];
+    const out = await submitAndFinalize(
+      provider,
+      { kind: "instructions", instructions: [], maxFee: "1000" },
+      {
+        onStatus: (text) => statuses.push(text),
+        waitTries: 2,
+        waitDelayMs: 1,
+        fetchTimeoutMs: 50,
+        fetchRetries: 0,
+      },
+    );
+    assert.deepEqual(out, { transactionId: TX, finalized: null, trackingInterrupted: true });
+    // The full hash is shown as soon as the wallet returns it, before
+    // finalization, so the user can verify independently.
+    assert.ok(statuses.some((s) => s.includes(TX)));
+    assert.ok(!statuses.some((s) => /failed/i.test(s)));
   });
 });

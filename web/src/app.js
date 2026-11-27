@@ -278,9 +278,14 @@ function walletReady() {
 
 // Submit one operation through the wallet trio and track it to
 // finalization on the indexer. statusEl is an element that shows
-// progress. Returns {transactionId, finalized}. Throws with the
-// wallet's or the chain's reason when the user declines or the call
-// is refused; a 4001 (user declined) is returned as {declined: true}.
+// progress. Returns {transactionId, finalized}. When tracking is
+// interrupted after the wallet returned a transaction id, returns
+// {transactionId, finalized: null, trackingInterrupted: true} and the
+// status says the transaction was submitted and may still land, with
+// the full hash; that is never reported as a failure. Throws with
+// the wallet's or the chain's reason when the user declines or the
+// call is refused; a 4001 (user declined) is returned as
+// {declined: true}.
 async function runTx(operation, statusEl, label) {
   // No transaction without a connected wallet. The modal appears
   // instead, and nothing is submitted.
@@ -293,9 +298,17 @@ async function runTx(operation, statusEl, label) {
   };
   try {
     setStatus(`${label}: waiting for approval in the wallet…`);
-    const { transactionId, finalized } = await submitAndFinalize(wallet.provider, operation, {
+    const { transactionId, finalized, trackingInterrupted } = await submitAndFinalize(wallet.provider, operation, {
       onStatus: (text) => setStatus(`${label}: ${text}`),
     });
+    if (trackingInterrupted) {
+      // The transaction was submitted and may still land. Show the
+      // full hash so the user can check it, and never call it failed.
+      setStatus(`${label}: submitted, transaction ${transactionId} may still land. The chain has not confirmed it yet; check the transaction id on the indexer.`);
+      escrowCache.clear();
+      await refreshLive();
+      return { transactionId, finalized: null, trackingInterrupted: true };
+    }
     setStatus(`${label}: confirmed on chain, transaction ${shortTx(transactionId)}.`);
     escrowCache.clear();
     await refreshLive();
@@ -304,6 +317,17 @@ async function runTx(operation, statusEl, label) {
     if (error && error.code === 4001) {
       setStatus(`${label}: declined in the wallet, nothing was submitted.`);
       return { declined: true };
+    }
+    if (error && error.code === "TRACKING_INTERRUPTED") {
+      // A tracking interruption after the wallet returned a
+      // transaction id is not a failure: the transaction was
+      // submitted and may still land. Show the hash, do not call it
+      // failed, and do not rethrow.
+      const txId = error.transactionId || "";
+      setStatus(`${label}: submitted, transaction ${txId} may still land. The chain has not confirmed it yet; check the transaction id on the indexer.`);
+      escrowCache.clear();
+      await refreshLive();
+      return { transactionId: txId, finalized: null, trackingInterrupted: true };
     }
     setStatus(`${label}: failed, ${esc(error.message || error)}`);
     throw error;
@@ -893,20 +917,20 @@ function wireDisputeActions(d, escrow) {
     rerender();
   });
   bind("drawBtn", async () => {
-    const { declined } = await runTx(instructionsOp(drawJuryInstructions(d.id)), statusEl, "Draw jury");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(drawJuryInstructions(d.id)), statusEl, "Draw jury");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("rescheduleBtn", async () => {
-    const { declined } = await runTx(instructionsOp(rescheduleDrawInstructions(d.id)), statusEl, "Reschedule draw");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(rescheduleDrawInstructions(d.id)), statusEl, "Reschedule draw");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("drawAppealBtn", async () => {
-    const { declined } = await runTx(instructionsOp(drawAppealJuryInstructions(d.id)), statusEl, "Draw appeal jury");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(drawAppealJuryInstructions(d.id)), statusEl, "Draw appeal jury");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("rescheduleAppealBtn", async () => {
-    const { declined } = await runTx(instructionsOp(rescheduleAppealDrawInstructions(d.id)), statusEl, "Reschedule appeal draw");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(rescheduleAppealDrawInstructions(d.id)), statusEl, "Reschedule appeal draw");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("commitBtn", async () => {
     if (!walletReady()) return;
@@ -915,15 +939,15 @@ function wireDisputeActions(d, escrow) {
     const salt = randomSaltHex();
     const commitment = voteCommitment(vote, salt, d.id, wallet.ownerKey);
     saveVoteSalt(d.id, wallet.ownerKey, vote, salt);
-    const { declined } = await runTx(instructionsOp(commitVoteInstructions(d.id, commitment)), statusEl, "Commit vote");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(commitVoteInstructions(d.id, commitment)), statusEl, "Commit vote");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("revealBtn", async () => {
     if (!walletReady()) return;
     const stored = loadVoteSalt(d.id, wallet.ownerKey);
     if (!stored) return;
-    const { declined } = await runTx(instructionsOp(revealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal vote");
-    if (!declined) {
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(revealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal vote");
+    if (!declined && !trackingInterrupted) {
       clearVoteSalt(d.id, wallet.ownerKey);
       rerender();
     }
@@ -936,8 +960,8 @@ function wireDisputeActions(d, escrow) {
       statusEl.innerHTML = "The salt must be 64 hex characters.";
       return;
     }
-    const { declined } = await runTx(instructionsOp(revealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal vote");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(revealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal vote");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("commitAppealBtn", async () => {
     if (!walletReady()) return;
@@ -946,15 +970,15 @@ function wireDisputeActions(d, escrow) {
     const salt = randomSaltHex();
     const commitment = voteCommitment(vote, salt, d.id, wallet.ownerKey);
     saveVoteSalt(`appeal-${d.id}`, wallet.ownerKey, vote, salt);
-    const { declined } = await runTx(instructionsOp(commitAppealVoteInstructions(d.id, commitment)), statusEl, "Commit appeal vote");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(commitAppealVoteInstructions(d.id, commitment)), statusEl, "Commit appeal vote");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("revealAppealBtn", async () => {
     if (!walletReady()) return;
     const stored = loadVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
     if (!stored) return;
-    const { declined } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal appeal vote");
-    if (!declined) {
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal appeal vote");
+    if (!declined && !trackingInterrupted) {
       clearVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
       rerender();
     }
@@ -967,39 +991,39 @@ function wireDisputeActions(d, escrow) {
       statusEl.innerHTML = "The salt must be 64 hex characters.";
       return;
     }
-    const { declined } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal appeal vote");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal appeal vote");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("settleBtn", async () => {
-    const { declined } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("settleAppealBtn", async () => {
-    const { declined } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle appeal");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle appeal");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("replaceBtn", async () => {
-    const { declined } = await runTx(instructionsOp(replaceJuryInstructions(d.id, 2)), statusEl, "Replace jury");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceJuryInstructions(d.id, 2)), statusEl, "Replace jury");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("replaceAppealBtn", async () => {
-    const { declined } = await runTx(instructionsOp(replaceAppealJuryInstructions(d.id, 2)), statusEl, "Replace appeal jury");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceAppealJuryInstructions(d.id, 2)), statusEl, "Replace appeal jury");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("closeBtn", async () => {
-    const { declined } = await runTx(instructionsOp(closeNoRulingInstructions(d.id)), statusEl, "Close with no ruling");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(closeNoRulingInstructions(d.id)), statusEl, "Close with no ruling");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("appealBtn", async () => {
     if (!walletReady()) return;
     const operation = bucketOperation("open_appeal", { amount: APPEAL_FEE, disputeId: d.id, drawDelay: 2 });
-    const { declined } = await runTx(operation, statusEl, "Open appeal");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(operation, statusEl, "Open appeal");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("claimBtn", async () => {
     if (!walletReady()) return;
-    const { declined } = await runTx(instructionsOp(claimFeeInstructions(d.id, wallet.account)), statusEl, "Claim fee");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(claimFeeInstructions(d.id, wallet.account)), statusEl, "Claim fee");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("evidenceBtn", async () => {
     const text = document.getElementById("evidenceText").value.trim();
@@ -1013,26 +1037,26 @@ function wireDisputeActions(d, escrow) {
     const uri = `data:text/plain;base64,${utf8ToBase64(text)}`;
     const hash = sha256Hex(text);
     const bytesLen = new TextEncoder().encode(text).length;
-    const { declined } = await runTx(instructionsOp(submitEvidenceInstructions(d.id, index, hash, uri, bytesLen)), statusEl, "Post evidence");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(submitEvidenceInstructions(d.id, index, hash, uri, bytesLen)), statusEl, "Post evidence");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("deliveredBtn", async () => {
-    const { declined } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow)), statusEl, "Mark delivered");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow)), statusEl, "Mark delivered");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("approveBtn", async () => {
-    const { declined } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow)), statusEl, "Release escrow");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow)), statusEl, "Release escrow");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("milestoneDeliveredBtn", async () => {
     const index = Number(document.getElementById("milestoneSel").value);
-    const { declined } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow, index)), statusEl, "Mark milestone delivered");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow, index)), statusEl, "Mark milestone delivered");
+    if (!declined && !trackingInterrupted) rerender();
   });
   bind("milestoneApproveBtn", async () => {
     const index = Number(document.getElementById("milestoneApproveSel").value);
-    const { declined } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow, index)), statusEl, "Release milestone");
-    if (!declined) rerender();
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow, index)), statusEl, "Release milestone");
+    if (!declined && !trackingInterrupted) rerender();
   });
 }
 
@@ -1181,8 +1205,12 @@ function wireOpen() {
         const instructions = type === "payment"
           ? createPaymentEscrowInstructions(COURT_COMPONENT, payeeKey, amount, deadline)
           : createMilestoneEscrowInstructions(COURT_COMPONENT, payeeKey, milestones, deadline);
-        const { transactionId, finalized, declined } = await runTx(instructionsOp(instructions), statusEl, "Create escrow");
+        const { transactionId, finalized, declined, trackingInterrupted } = await runTx(instructionsOp(instructions), statusEl, "Create escrow");
         if (declined) return;
+        // Tracking interrupted means the escrow may have been created
+        // but its address cannot be read yet. The status already
+        // shows the transaction hash; stay on the page with it.
+        if (trackingInterrupted) return;
         const created = decodeExecutionResult(finalized.execution_result);
         if (typeof created !== "string" || !created.startsWith("component_")) {
           throw new Error(`the escrow was created (transaction ${shortTx(transactionId)}) but its component address could not be read from the result; check the transaction on the indexer`);
@@ -1201,9 +1229,12 @@ function wireOpen() {
       fundBtn.disabled = true;
       try {
         const operation = bucketOperation("fund", { amount: flow.amount, escrow: flow.escrow });
-        const { declined, transactionId } = await runTx(operation, statusEl, "Fund escrow");
+        const { declined, trackingInterrupted, transactionId } = await runTx(operation, statusEl, "Fund escrow");
         if (declined) return;
         saveOpenFlow({ ...loadOpenFlow(), fundTx: transactionId });
+        // Tracking interrupted: the funding may still land. Keep the
+        // submitted message visible instead of routing away from it.
+        if (trackingInterrupted) return;
         route();
       } catch (error) {
         statusEl.classList.remove("hidden");
@@ -1225,8 +1256,12 @@ function wireOpen() {
       }
       openBtn.disabled = true;
       try {
-        const { transactionId, finalized, declined } = await runTx(instructionsOp(openDisputeInstructions(flow.escrow, drawDelay)), statusEl, "Open dispute");
+        const { transactionId, finalized, declined, trackingInterrupted } = await runTx(instructionsOp(openDisputeInstructions(flow.escrow, drawDelay)), statusEl, "Open dispute");
         if (declined) return;
+        // Tracking interrupted means the dispute may have opened but
+        // its id cannot be read yet. The status already shows the
+        // transaction hash; stay on the page with it.
+        if (trackingInterrupted) return;
         const disputeId = decodeExecutionResult(finalized.execution_result);
         if (typeof disputeId !== "number" && typeof disputeId !== "bigint") {
           throw new Error(`the dispute opened (transaction ${shortTx(transactionId)}) but its id could not be read from the result; check the court on the disputes page`);
@@ -1291,8 +1326,8 @@ function renderJuror() {
       registerBtn.disabled = true;
       try {
         const operation = bucketOperation("register_juror", { amount: BOND_FLOOR });
-        const { declined } = await runTx(operation, statusEl, "Register juror");
-        if (!declined) route();
+        const { declined, trackingInterrupted } = await runTx(operation, statusEl, "Register juror");
+        if (!declined && !trackingInterrupted) route();
       } catch (error) {
         statusEl.classList.remove("hidden");
         statusEl.innerHTML = esc(error.message || error);

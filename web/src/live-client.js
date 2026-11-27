@@ -25,18 +25,52 @@ export const MAINNET = "mainnet";
 
 // ----- indexer reads -----
 
-async function fetchJson(url, { timeoutMs = 20000 } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`indexer ${res.status} on ${url}: ${text.slice(0, 200)}`);
+// A fetch failure that says nothing about the transaction itself: the
+// request was aborted (a timeout), the network dropped, or the
+// indexer answered 5xx. These are worth retrying. A 4xx, a refused
+// call, or a decoded answer is not transient.
+function isTransientFetchError(error) {
+  if (!error) return false;
+  if (error.transient === true) return true;
+  if (error.name === "AbortError") return true;
+  if (error instanceof TypeError) return true;
+  if (typeof error.status === "number" && error.status >= 500) return true;
+  return false;
+}
+
+async function fetchJson(url, { timeoutMs = 20000, retries = 0, retryDelayMs = 2000 } = {}) {
+  let attempt = 0;
+  for (;;) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        const error = new Error(`indexer ${res.status} on ${url}: ${text.slice(0, 200)}`);
+        error.status = res.status;
+        if (res.status >= 500) error.transient = true;
+        throw error;
+      }
+      return await res.json();
+    } catch (error) {
+      if (attempt < retries && isTransientFetchError(error)) {
+        attempt += 1;
+        await sleep(retryDelayMs * 2 ** (attempt - 1));
+        continue;
+      }
+      if (error && error.name === "AbortError") {
+        // Never let the raw AbortError escape: in Chromium it reads
+        // "signal is aborted without reason", which says nothing.
+        // Name the timeout and the URL instead.
+        const wrapped = new Error(`indexer request timed out after ${timeoutMs}ms: ${url}`);
+        wrapped.transient = true;
+        throw wrapped;
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -74,10 +108,12 @@ export async function fetchEscrowState(component, indexer = INDEXER) {
 
 // The result of one transaction, from GET /transactions/{id}/result.
 // Returns "Pending", {Finalized: {...}}, or {Rejected: {...}}, or null
-// when the indexer has not seen the transaction yet.
-export async function fetchTxResult(txId, indexer = INDEXER) {
+// when the indexer has not seen the transaction yet. A slow indexer
+// read is retried a few times with backoff: the transaction is already
+// submitted, so a timed-out read is not a failure.
+export async function fetchTxResult(txId, indexer = INDEXER, { timeoutMs = 30000, retries = 3, retryDelayMs = 1000 } = {}) {
   try {
-    return await fetchJson(`${indexer}/transactions/${txId}/result`);
+    return await fetchJson(`${indexer}/transactions/${txId}/result`, { timeoutMs, retries, retryDelayMs });
   } catch (error) {
     if (/indexer 404/.test(error.message)) return null;
     throw error;
@@ -106,10 +142,27 @@ export function decodeExecutionResult(b64) {
 }
 
 // Wait for a transaction to finalize on the indexer. Returns the
-// Finalized block. Throws on a rejection, an abort, or a timeout.
-export async function waitFinalized(txId, { onStatus = null, tries = 72, delayMs = 5000, indexer = INDEXER } = {}) {
+// Finalized block. Throws on a rejection or when the call itself is
+// refused on chain. A slow indexer read is NOT a failure: a fetch
+// that aborts or times out is retried, and a poll that cannot reach
+// the indexer is skipped with a status note while polling continues.
+// When the polls run out without a final answer, throws an error
+// with code TRACKING_INTERRUPTED carrying the transaction id: the
+// transaction was submitted and may still land, and that is never
+// reported as a failure.
+export async function waitFinalized(txId, { onStatus = null, tries = 72, delayMs = 5000, indexer = INDEXER, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
   for (let i = 0; i < tries; i += 1) {
-    const res = await fetchTxResult(txId, indexer);
+    let res;
+    try {
+      res = await fetchTxResult(txId, indexer, { timeoutMs: fetchTimeoutMs, retries: fetchRetries });
+    } catch (error) {
+      if (isTransientFetchError(error)) {
+        if (onStatus) onStatus("the indexer is slow, still waiting for finalization");
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
     if (res && typeof res === "object") {
       if (res.Finalized) {
         const decision = res.Finalized.final_decision;
@@ -129,7 +182,10 @@ export async function waitFinalized(txId, { onStatus = null, tries = 72, delayMs
     if (onStatus) onStatus(i === 0 ? "submitted, waiting for finalization" : `waiting for finalization, check ${i + 1}`);
     await sleep(delayMs);
   }
-  throw new Error("finalization timed out: the transaction may still land, check the transaction id");
+  const error = new Error(`submitted, the chain has not confirmed it yet. Transaction ${txId} may still land; check the transaction id on the indexer.`);
+  error.code = "TRACKING_INTERRUPTED";
+  error.transactionId = txId;
+  throw error;
 }
 
 export function sleep(ms) {
@@ -331,16 +387,36 @@ export async function submitOperation(provider, operation, { onStatus = null } =
 }
 
 // Submit an operation and track it to finalization on the indexer.
-// Returns {transactionId, finalized}. Throws with the chain's reason
-// when the wallet rejects, the user declines, or the call aborts.
-export async function submitAndFinalize(provider, operation, { onStatus = null } = {}) {
+// Returns {transactionId, finalized}. When finalization tracking is
+// interrupted after the wallet returned a transaction id, returns
+// {transactionId, finalized: null, trackingInterrupted: true} instead
+// of throwing: the transaction was submitted and may still land, and
+// that is never a failure. Throws with the chain's reason when the
+// wallet rejects, the user declines, or the call aborts.
+export async function submitAndFinalize(provider, operation, { onStatus = null, waitTries = 72, waitDelayMs = 5000, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
   const result = await submitOperation(provider, operation, { onStatus });
   const txId = result.transactionId || result.transaction_id || null;
   if (!txId) {
     throw new Error("the wallet submitted the transaction but returned no transaction id");
   }
-  if (onStatus) onStatus(`submitted ${shortTx(txId)}, waiting for finalization`);
-  const finalized = await waitFinalized(txId, { onStatus });
+  // The full hash goes in the status at once, before finalization,
+  // so the user can always verify the transaction independently.
+  if (onStatus) onStatus(`submitted ${txId}, waiting for finalization`);
+  let finalized;
+  try {
+    finalized = await waitFinalized(txId, {
+      onStatus,
+      tries: waitTries,
+      delayMs: waitDelayMs,
+      fetchTimeoutMs,
+      fetchRetries,
+    });
+  } catch (error) {
+    if (error && error.code === "TRACKING_INTERRUPTED") {
+      return { transactionId: txId, finalized: null, trackingInterrupted: true };
+    }
+    throw error;
+  }
   return { transactionId: txId, finalized };
 }
 
