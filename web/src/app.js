@@ -79,6 +79,8 @@ import {
   decodeExecutionResult,
 } from "./live-client.js";
 import { ownerKeyOf } from "./address.js";
+import { isLandingRoute } from "./routes.js";
+import { requireWallet } from "./wallet-gate.js";
 
 const REPO = "https://github.com/Jayanng/verdict";
 
@@ -258,6 +260,20 @@ async function disconnect() {
   renderWalletButton();
 }
 
+// Show the connect-wallet modal. Every action calls requireWallet
+// first; when no wallet is connected the modal appears instead of
+// the action running.
+function showWalletGateModal() {
+  const modal = document.getElementById("walletGateModal");
+  if (modal && typeof modal.showModal === "function" && !modal.open) modal.showModal();
+}
+
+// True when the action may proceed. Without a wallet, shows the
+// connect-wallet modal and returns false.
+function walletReady() {
+  return requireWallet(wallet, showWalletGateModal);
+}
+
 // ----- transaction runner -----
 
 // Submit one operation through the wallet trio and track it to
@@ -266,6 +282,9 @@ async function disconnect() {
 // wallet's or the chain's reason when the user declines or the call
 // is refused; a 4001 (user declined) is returned as {declined: true}.
 async function runTx(operation, statusEl, label) {
+  // No transaction without a connected wallet. The modal appears
+  // instead, and nothing is submitted.
+  if (!walletReady()) return { declined: true };
   const setStatus = (text) => {
     if (statusEl) {
       statusEl.classList.remove("hidden");
@@ -890,6 +909,7 @@ function wireDisputeActions(d, escrow) {
     if (!declined) rerender();
   });
   bind("commitBtn", async () => {
+    if (!walletReady()) return;
     const choice = document.querySelector('input[name="voteChoice"]:checked');
     const vote = choice ? Number(choice.value) : VOTE_REFUND;
     const salt = randomSaltHex();
@@ -899,6 +919,7 @@ function wireDisputeActions(d, escrow) {
     if (!declined) rerender();
   });
   bind("revealBtn", async () => {
+    if (!walletReady()) return;
     const stored = loadVoteSalt(d.id, wallet.ownerKey);
     if (!stored) return;
     const { declined } = await runTx(instructionsOp(revealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal vote");
@@ -919,6 +940,7 @@ function wireDisputeActions(d, escrow) {
     if (!declined) rerender();
   });
   bind("commitAppealBtn", async () => {
+    if (!walletReady()) return;
     const choice = document.querySelector('input[name="appealVoteChoice"]:checked');
     const vote = choice ? Number(choice.value) : VOTE_REFUND;
     const salt = randomSaltHex();
@@ -928,6 +950,7 @@ function wireDisputeActions(d, escrow) {
     if (!declined) rerender();
   });
   bind("revealAppealBtn", async () => {
+    if (!walletReady()) return;
     const stored = loadVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
     if (!stored) return;
     const { declined } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal appeal vote");
@@ -968,11 +991,13 @@ function wireDisputeActions(d, escrow) {
     if (!declined) rerender();
   });
   bind("appealBtn", async () => {
+    if (!walletReady()) return;
     const operation = bucketOperation("open_appeal", { amount: APPEAL_FEE, disputeId: d.id, drawDelay: 2 });
     const { declined } = await runTx(operation, statusEl, "Open appeal");
     if (!declined) rerender();
   });
   bind("claimBtn", async () => {
+    if (!walletReady()) return;
     const { declined } = await runTx(instructionsOp(claimFeeInstructions(d.id, wallet.account)), statusEl, "Claim fee");
     if (!declined) rerender();
   });
@@ -1110,10 +1135,7 @@ function wireOpen() {
   const createBtn = document.getElementById("createEscrowBtn");
   if (createBtn) {
     createBtn.addEventListener("click", async () => {
-      if (!wallet) {
-        const ok = await connect();
-        if (!ok) return;
-      }
+      if (!walletReady()) return;
       const payeeAddr = document.getElementById("payeeInput").value.trim();
       let payeeKey;
       try {
@@ -1175,10 +1197,7 @@ function wireOpen() {
   const fundBtn = document.getElementById("fundEscrowBtn");
   if (fundBtn) {
     fundBtn.addEventListener("click", async () => {
-      if (!wallet) {
-        const ok = await connect();
-        if (!ok) return;
-      }
+      if (!walletReady()) return;
       fundBtn.disabled = true;
       try {
         const operation = bucketOperation("fund", { amount: flow.amount, escrow: flow.escrow });
@@ -1197,10 +1216,7 @@ function wireOpen() {
   const openBtn = document.getElementById("openDisputeBtn");
   if (openBtn) {
     openBtn.addEventListener("click", async () => {
-      if (!wallet) {
-        const ok = await connect();
-        if (!ok) return;
-      }
+      if (!walletReady()) return;
       const drawDelay = Number(document.getElementById("drawDelayInput").value);
       if (!Number.isSafeInteger(drawDelay) || drawDelay < 1) {
         statusEl.classList.remove("hidden");
@@ -1270,6 +1286,7 @@ function renderJuror() {
   const registerBtn = document.getElementById("registerJurorBtn");
   if (registerBtn) {
     registerBtn.addEventListener("click", async () => {
+      if (!walletReady()) return;
       const statusEl = document.getElementById("jurorStatus");
       registerBtn.disabled = true;
       try {
@@ -1291,6 +1308,19 @@ function renderJuror() {
 function route() {
   const hash = location.hash || "#/";
   const [_, routeName, param] = hash.split("/");
+  // The footer lives on the landing page only. The main app pages
+  // (disputes, dispute detail, open a dispute, become a juror)
+  // run without it.
+  const footer = document.getElementById("siteFooter");
+  if (footer) footer.classList.toggle("hidden", !isLandingRoute(hash));
+  // The mobile menu closes on every navigation.
+  const navMenu = document.getElementById("navMenu");
+  const navToggle = document.querySelector(".nav-toggle");
+  if (navMenu) navMenu.classList.remove("open");
+  if (navToggle) {
+    navToggle.setAttribute("aria-expanded", "false");
+    navToggle.setAttribute("aria-label", "Open menu");
+  }
   window.scrollTo(0, 0);
   if (routeName === "app") {
     renderApp();
@@ -1322,6 +1352,40 @@ function route() {
 // ----- init -----
 
 async function init() {
+  // Mobile menu: the hamburger opens and closes it, and tapping a
+  // link inside it closes it again.
+  const navToggle = document.querySelector(".nav-toggle");
+  const navMenu = document.getElementById("navMenu");
+  if (navToggle && navMenu) {
+    navToggle.addEventListener("click", () => {
+      const open = navMenu.classList.toggle("open");
+      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      navToggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    });
+    navMenu.querySelectorAll("a").forEach((a) =>
+      a.addEventListener("click", () => {
+        navMenu.classList.remove("open");
+        navToggle.setAttribute("aria-expanded", "false");
+        navToggle.setAttribute("aria-label", "Open menu");
+      }),
+    );
+  }
+  // Connect-wallet modal: the Connect button starts the connection
+  // and closes the modal once the wallet is connected.
+  const gateModal = document.getElementById("walletGateModal");
+  const gateConnectBtn = document.getElementById("walletGateConnectBtn");
+  if (gateConnectBtn) {
+    gateConnectBtn.addEventListener("click", async () => {
+      const ok = await connect();
+      if (ok && gateModal) gateModal.close();
+    });
+  }
+  const gateCloseBtn = document.getElementById("walletGateCloseBtn");
+  if (gateCloseBtn) {
+    gateCloseBtn.addEventListener("click", () => {
+      if (gateModal) gateModal.close();
+    });
+  }
   const walletBtn = document.getElementById("walletBtn");
   if (walletBtn) {
     walletBtn.addEventListener("click", async () => {

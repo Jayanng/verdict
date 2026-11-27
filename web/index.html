@@ -379,7 +379,7 @@
   </section>
 </main>
 
-<footer class="border-t border-black/10 bg-[#FAFAFA]">
+<footer id="siteFooter" class="border-t border-black/10 bg-[#FAFAFA]">
   <div class="mx-auto max-w-6xl px-4 sm:px-6 grid gap-10 py-12 md:grid-cols-2 lg:grid-cols-5">
     <div class="lg:col-span-2">
       <p class="flex items-center gap-2 text-xl font-bold tracking-tight">
@@ -423,6 +423,17 @@
     </div>
   </div>
 </footer>
+
+<dialog id="walletGateModal" class="modal">
+  <div class="modal-box bg-white text-black">
+    <h3 class="font-bold text-lg">Connect your wallet first</h3>
+    <p class="py-4 text-sm text-black/70">This action submits a real transaction on Tari mainnet, so it needs your Sapient wallet connected. Connect your wallet, then try the action again.</p>
+    <div class="modal-action">
+      <button id="walletGateConnectBtn" class="btn btn-primary">Connect wallet</button>
+      <button id="walletGateCloseBtn" class="btn btn-ghost">Not now</button>
+    </div>
+  </div>
+</dialog>
 
 <script src="https://universe.tari.mw/tari-connector.js"></script>
 <script src="https://universe.tari.mw/tari-connect.js"></script>
