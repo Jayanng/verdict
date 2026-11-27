@@ -1,12 +1,18 @@
-// Tests for web/src/verdict.js and the generated sample data.
+// Tests for web/src/verdict.js and the live mainnet fixture.
 // Run from web/: node --test tests/
-// These are logic tests for the proof page. The simulation parity suite
-// lives in tests/parity.test.js and proves the simulation in
-// src/simulation.js agrees with this mirror and with the template rules.
+// These are pure logic tests. The live-path tests (instruction
+// encoding, CBOR vectors, the vote commitment vector, timing windows,
+// and indexer response decoding) live in tests/live.test.js and use
+// the real mainnet court and escrow substates saved in
+// tests/fixtures/.
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { decodeCourtState } from "../src/state.js";
 import {
   PANEL_SIZE,
   APPEAL_PANEL_SIZE,
@@ -36,7 +42,18 @@ import {
   splitLargestRemainder,
   callerRuleCheck,
 } from "../src/verdict.js";
-import { SAMPLE } from "../src/sample-data.js";
+
+// The real mainnet court state, fetched from the public indexer on
+// 2026-11-27 and saved as a fixture. Dispute 0 is the live dispute:
+// settled refund, payer 485,000, payee 0, fees 15,000, principal
+// 500,000. The juror salts are the ones from the live mainnet run
+// (0x51, 0x52, 0x53 repeated 32 bytes, in panel order).
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+const LIVE_COURT = decodeCourtState(
+  JSON.parse(readFileSync(join(FIXTURES, "court-substate.json"), "utf8")).state.up.substate,
+);
+const LIVE_DISPUTE_0 = LIVE_COURT.disputes[0];
+const LIVE_SALTS = ["51", "52", "53"].map((b) => b.repeat(32));
 
 describe("template constants", () => {
   test("panel size, juror fee, and bond floor match the template", () => {
@@ -92,8 +109,8 @@ describe("byte helpers", () => {
 });
 
 describe("derivePanel", () => {
-  const pool = SAMPLE.pool;
-  const drawHash = SAMPLE.disputes[0].drawHash;
+  const pool = LIVE_DISPUTE_0.eligiblePool;
+  const drawHash = LIVE_DISPUTE_0.drawHash;
 
   test("returns three distinct jurors, in range, deterministic", () => {
     const panel = derivePanel(pool, drawHash, 0, 0);
@@ -118,8 +135,12 @@ describe("derivePanel", () => {
   });
 
   test("changing the draw domain changes the panel", () => {
-    const first = derivePanel(pool, drawHash, 0, 0, DRAW_DOMAIN_FIRST, PANEL_SIZE);
-    const appeal = derivePanel(pool, drawHash, 0, 0, DRAW_DOMAIN_APPEAL, APPEAL_PANEL_SIZE);
+    // The live pool has only 3 jurors, so the 7-seat appeal panel is
+    // drawn from a larger synthetic pool; the point is the domain
+    // separation, not the live pool size.
+    const bigPool = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    const first = derivePanel(bigPool, drawHash, 0, 0, DRAW_DOMAIN_FIRST, PANEL_SIZE);
+    const appeal = derivePanel(bigPool, drawHash, 0, 0, DRAW_DOMAIN_APPEAL, APPEAL_PANEL_SIZE);
     assert.notDeepEqual(appeal.slice(0, 3), first);
     assert.notDeepEqual(appeal, first);
   });
@@ -292,64 +313,59 @@ describe("callerRuleCheck", () => {
   });
 });
 
-describe("sample data consistency", () => {
-  test("every sample panel is really derived from its draw hash", () => {
-    for (const dispute of SAMPLE.disputes) {
-      const panel = derivePanel(SAMPLE.pool, dispute.drawHash, dispute.id, dispute.round);
-      assert.deepEqual(panel, dispute.panelIndexes, `dispute ${dispute.id} panel`);
-    }
+describe("live dispute 0 consistency", () => {
+  test("the live panel is really derived from its draw hash", () => {
+    const panel = derivePanel(
+      LIVE_DISPUTE_0.eligiblePool,
+      LIVE_DISPUTE_0.drawHash,
+      LIVE_DISPUTE_0.id,
+      LIVE_DISPUTE_0.round,
+    );
+    const keys = panel.map((i) => LIVE_DISPUTE_0.eligiblePool[i]);
+    assert.deepEqual(keys, LIVE_DISPUTE_0.panel, "dispute 0 panel");
   });
 
-  test("every sample commitment is really SHA-256 of vote, salt, dispute, juror", () => {
-    for (const dispute of SAMPLE.disputes) {
-      for (const commit of dispute.commits) {
-        const expected = sha256Hex(
-          voteCommitmentBytes(commit.vote, commit.salt, dispute.id, commit.juror),
-        );
-        assert.equal(commit.commitment, expected, `dispute ${dispute.id} commitment`);
-      }
-    }
-  });
-
-  test("every sample evidence hash is really SHA-256 of its bytes", () => {
-    for (const dispute of SAMPLE.disputes) {
-      for (const item of dispute.evidence) {
-        const expected = createHash("sha256").update(item.text, "utf8").digest("hex");
-        assert.equal(item.sha256, expected, `dispute ${dispute.id} evidence ${item.index}`);
-        assert.equal(item.bytes_len, Buffer.byteLength(item.text, "utf8"));
-      }
-    }
-  });
-
-  test("sample majorities match the recorded outcomes", () => {
-    for (const dispute of SAMPLE.disputes) {
-      if (dispute.reveals.length === 0) continue;
-      const votes = dispute.reveals.map((r) => r.vote);
-      const outcome = majorityOutcome(votes, dispute.panel.length);
-      assert.equal(outcome.vote, dispute.outcome === "pay" ? VOTE_PAY : VOTE_REFUND);
-    }
-  });
-
-  test("sample amounts match the settlement rules and conserve exactly", () => {
-    for (const dispute of SAMPLE.disputes) {
-      if (dispute.reveals.length === 0) continue;
-      const votes = dispute.reveals.map((r) => r.vote);
-      const outcome = majorityOutcome(votes, dispute.panel.length);
-      const amounts = settleAmounts(dispute.principal, outcome.vote, outcome.count);
-      assert.equal(dispute.payeeAmount, amounts.payeeAmount, `dispute ${dispute.id} payee`);
-      assert.equal(dispute.payerAmount, amounts.payerAmountNet, `dispute ${dispute.id} payer`);
-      assert.equal(
-        dispute.payerAmountGross,
-        amounts.payerAmount,
-        `dispute ${dispute.id} payer gross`,
+  test("every live commitment is really SHA-256 of vote, salt, dispute, juror", () => {
+    for (let i = 0; i < LIVE_DISPUTE_0.commits.length; i += 1) {
+      const commit = LIVE_DISPUTE_0.commits[i];
+      const reveal = LIVE_DISPUTE_0.reveals.find((r) => r.juror === commit.juror);
+      assert.ok(reveal, `juror ${commit.juror} revealed`);
+      const expected = sha256Hex(
+        voteCommitmentBytes(reveal.vote, LIVE_SALTS[i], LIVE_DISPUTE_0.id, commit.juror),
       );
-      assert.equal(dispute.fees, amounts.fees, `dispute ${dispute.id} fees`);
-      assert.equal(
-        dispute.payeeAmount + dispute.payerAmount + dispute.fees,
-        dispute.principal,
-        `dispute ${dispute.id} conservation`,
-      );
+      assert.equal(commit.commitment, expected, `dispute 0 commitment ${i}`);
     }
+  });
+
+  test("an evidence hash is really SHA-256 of its bytes, and bytes_len is the UTF-8 length", () => {
+    const text = "The work was delivered on time, here is the proof.";
+    const expected = createHash("sha256").update(text, "utf8").digest("hex");
+    assert.equal(sha256Hex(text), expected);
+    assert.equal(Buffer.byteLength(text, "utf8"), 50);
+  });
+
+  test("the live majority matches the recorded outcome", () => {
+    const votes = LIVE_DISPUTE_0.reveals.map((r) => r.vote);
+    const outcome = majorityOutcome(votes, LIVE_DISPUTE_0.panel.length);
+    assert.equal(outcome.vote, VOTE_REFUND);
+    assert.equal(outcome.count, 3);
+    assert.equal(LIVE_DISPUTE_0.outcome, VOTE_REFUND);
+  });
+
+  test("the live amounts match the settlement rules and conserve exactly", () => {
+    const votes = LIVE_DISPUTE_0.reveals.map((r) => r.vote);
+    const outcome = majorityOutcome(votes, LIVE_DISPUTE_0.panel.length);
+    const principal = LIVE_DISPUTE_0.payerAmount + LIVE_DISPUTE_0.payeeAmount + LIVE_DISPUTE_0.feesPaid;
+    assert.equal(principal, 500000);
+    const amounts = settleAmounts(principal, outcome.vote, outcome.count);
+    assert.equal(LIVE_DISPUTE_0.payeeAmount, amounts.payeeAmount, "dispute 0 payee");
+    assert.equal(LIVE_DISPUTE_0.payerAmount, amounts.payerAmountNet, "dispute 0 payer");
+    assert.equal(LIVE_DISPUTE_0.feesPaid, amounts.fees, "dispute 0 fees");
+    assert.equal(
+      LIVE_DISPUTE_0.payeeAmount + LIVE_DISPUTE_0.payerAmount + LIVE_DISPUTE_0.feesPaid,
+      principal,
+      "dispute 0 conservation",
+    );
   });
 });
 

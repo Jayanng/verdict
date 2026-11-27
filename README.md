@@ -13,7 +13,7 @@ Verdict is an entry in the Tari November Build Contest, theme MVP.
 | `templates/verdict` | The ownerless court: juror pool (XTM bond), disputes, evidence hashes, future-epoch jury draw, commit-reveal voting, settlement, appeal, and fee ledger. |
 | `templates/milestone-escrow` | A milestone escrow that ships with the court built in: the client funds milestone amounts, the freelancer marks each delivered, the client approves, and approval releases exactly that milestone's slice. |
 | `templates/payment-escrow` | A single-payment escrow that ships with the court built in: one amount, one delivery, the payer approves to release, the deadline refunds. |
-| `web/` | Landing page and app: walletless simulation and the live path via Sapient, with dispute proof pages. |
+| `web/` | Landing page and app: fully live on mainnet, reads from the public indexer, writes through the user's own Sapient wallet. |
 
 ## How it works
 

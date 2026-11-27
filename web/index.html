@@ -58,7 +58,6 @@
   ::selection { background: #BCFF2F; color: #000000; }
 </style>
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="rare-ui.css">
 </head>
 <body>
 
@@ -77,11 +76,12 @@
         <li><a href="#/" data-home-section="how">How it works</a></li>
         <li><a href="#/" data-home-section="escrows">Escrows</a></li>
         <li><a href="#/" data-home-section="ruling">Live ruling</a></li>
-        <li><a href="#/simulate" data-nav="simulate">Simulate</a></li>
         <li><a href="#/" data-home-section="faq">FAQ</a></li>
       </ul>
     </div>
     <div class="navbar-end gap-2">
+      <span id="epochBadge" class="badge badge-ghost font-mono text-[11px] hidden sm:inline-flex">Epoch …</span>
+      <button id="walletBtn" class="btn btn-outline btn-sm">Connect wallet</button>
       <a class="btn btn-ghost hidden md:inline-flex" href="#/app">The app</a>
       <a class="btn btn-primary shadow-md" href="#/open">Open a dispute</a>
     </div>
@@ -91,7 +91,6 @@
     <a href="#/" data-home-section="escrows">Escrows</a>
     <a href="#/" data-home-section="ruling">Live ruling</a>
     <a href="#/app">Disputes</a>
-    <a href="#/simulate">Simulate</a>
     <a href="#/" data-home-section="faq">FAQ</a>
     <a class="cta-link" href="#/open">Open a dispute</a>
   </div>
@@ -101,7 +100,7 @@
   <header id="top" class="bg-black text-white overflow-hidden">
     <div class="hero-content mx-auto max-w-6xl px-4 sm:px-6 flex-col gap-12 lg:flex-row lg:items-start pb-14 pt-12 lg:pb-20 lg:pt-16">
       <div class="max-w-xl text-center lg:text-left">
-        <span class="badge badge-lg bg-[#BCFF2F] text-black border-none font-semibold"><span class="relative flex h-2 w-2 mr-1"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-black opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-black"></span></span>Live on mainnet &middot; first ruling settled</span>
+        <span id="heroBadge" class="badge badge-lg bg-[#BCFF2F] text-black border-none font-semibold"><span class="relative flex h-2 w-2 mr-1"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-black opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-black"></span></span>Live on mainnet</span>
         <h1 class="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-[1.05] mt-6">Three bonded strangers rule. <span class="text-[#BCFF2F]">The loser pays.</span></h1>
         <p class="text-lg text-white/70 mt-6">Verdict is a bonded-jury court that plugs into escrows on Tari Ootle. When a payer and a payee disagree, three jurors drawn at random stake their own money, vote in secret, and the escrow itself carries out the ruling. The court never holds a single coin.</p>
         <div class="flex flex-wrap gap-3 justify-center lg:justify-start mt-8">
@@ -125,16 +124,16 @@
               <span class="font-mono text-sm tracking-widest text-white/50">CASE FILE &middot; DISPUTE #0</span>
               <span class="badge badge-success">SETTLED</span>
             </div>
-            <h2 class="text-2xl font-bold mt-4">Ruling: Refund</h2>
-            <p class="font-mono text-white/40">epoch 39571</p>
+            <h2 id="heroRuling" class="text-2xl font-bold mt-4">Ruling: …</h2>
+            <p id="heroSettleEpoch" class="font-mono text-white/40">epoch …</p>
             <div class="my-4 h-px bg-white/10"></div>
             <div class="space-y-3 text-sm">
               <div class="flex justify-between gap-4"><span class="text-white/50">Escrow</span><span class="font-semibold text-right">Payment escrow</span></div>
-              <div class="flex justify-between gap-4"><span class="text-white/50">In dispute</span><span class="font-semibold text-right">500,000 &micro;Tari</span></div>
-              <div class="flex justify-between gap-4"><span class="text-white/50">Refunded to payer</span><span class="font-semibold text-right text-[#BCFF2F]">485,000 &micro;Tari</span></div>
-              <div class="flex justify-between gap-4"><span class="text-white/50">Juror fees</span><span class="font-semibold text-right">5,000 &times; 3 &middot; claimed</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">In dispute</span><span id="heroPrincipal" class="font-semibold text-right">…</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">Refunded to payer</span><span id="heroRefund" class="font-semibold text-right text-[#BCFF2F]">…</span></div>
+              <div class="flex justify-between gap-4"><span class="text-white/50">Juror fees</span><span id="heroFees" class="font-semibold text-right">…</span></div>
             </div>
-            <p class="text-white/70 text-sm mt-4">The payee never marked the work delivered. All three jurors voted refund, and the escrow paid out on its own, no admin, no appeal to a help desk.</p>
+            <p id="heroNote" class="text-white/70 text-sm mt-4">Reading the live record from the court…</p>
             <div class="card-actions mt-5">
               <a class="btn btn-primary btn-block" href="#/" data-home-section="ruling">See the full record</a>
             </div>
@@ -143,8 +142,8 @@
         <div class="hidden md:flex absolute -bottom-6 -left-3 items-center gap-3 rounded-2xl bg-[#1A1A1A] ring-1 ring-white/10 px-4 py-3 shadow-2xl">
           <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#31bd65] text-white font-bold">&#10003;</span>
           <span>
-            <span class="block text-sm font-bold">Settle transaction confirmed</span>
-            <span class="block font-mono text-xs text-white/50">81c99091&hellip;</span>
+            <span class="block text-sm font-bold">Live on Tari mainnet</span>
+            <span id="heroLiveEpoch" class="block font-mono text-xs text-white/50">epoch …</span>
           </span>
         </div>
       </div>
@@ -165,8 +164,8 @@
       </div>
       <div class="stat">
         <div class="stat-title font-semibold">First dispute</div>
-        <div class="stat-value">Settled</div>
-        <div class="stat-desc">Refund &middot; payer made whole minus fees</div>
+        <div id="statFirstDispute" class="stat-value">…</div>
+        <div id="statFirstDisputeDesc" class="stat-desc">Reading the live record…</div>
       </div>
       <div class="stat">
         <div class="stat-title font-semibold">Funds the court holds</div>
@@ -286,57 +285,19 @@
       <span class="badge badge-outline font-mono text-[11px]">THE COURT RECORD</span>
       <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">Dispute #0, the first ruling, in full</h2>
       <p class="max-w-2xl text-black/70 mt-3">A real case, run end to end on Tari mainnet. Every step below happened on chain, in order.</p>
-      <ul class="timeline timeline-vertical lg:timeline-horizontal mt-10">
-        <li>
-          <div class="timeline-start font-mono text-xs">epoch 39566</div>
-          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
-          <div class="timeline-end timeline-box">Opened</div>
-          <hr class="bg-[#BCFF2F]">
-        </li>
-        <li>
-          <hr class="bg-[#BCFF2F]">
-          <div class="timeline-start font-mono text-xs">epoch 39568</div>
-          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
-          <div class="timeline-end timeline-box">Panel drawn</div>
-          <hr class="bg-[#BCFF2F]">
-        </li>
-        <li>
-          <hr class="bg-[#BCFF2F]">
-          <div class="timeline-start font-mono text-xs">by epoch 39569</div>
-          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
-          <div class="timeline-end timeline-box">Votes committed</div>
-          <hr class="bg-[#BCFF2F]">
-        </li>
-        <li>
-          <hr class="bg-[#BCFF2F]">
-          <div class="timeline-start font-mono text-xs">epoch 39570</div>
-          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
-          <div class="timeline-end timeline-box">Votes revealed</div>
-          <hr class="bg-[#BCFF2F]">
-        </li>
-        <li>
-          <hr class="bg-[#BCFF2F]">
-          <div class="timeline-start font-mono text-xs">epoch 39571</div>
-          <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
-          <div class="timeline-end timeline-box">Settled &middot; Refund</div>
-        </li>
+      <ul id="rulingTimeline" class="timeline timeline-vertical lg:timeline-horizontal mt-10">
+        <li class="alert alert-info">Reading the live record from the court…</li>
       </ul>
       <div class="card bg-white shadow-lg ring-1 ring-black/5 mt-10">
         <div class="overflow-x-auto">
           <table class="table table-zebra">
-            <tbody>
-              <tr><th class="w-40 font-semibold text-black/60">Status</th><td><span class="badge badge-success">SETTLED</span> <span class="badge badge-primary">RULING: REFUND</span></td></tr>
-              <tr><th class="font-semibold text-black/60">Escrow</th><td>Payment escrow</td></tr>
-              <tr><th class="font-semibold text-black/60">Amount in dispute</th><td>500,000 &micro;Tari (0.5 TARI)</td></tr>
-              <tr><th class="font-semibold text-black/60">Refunded to payer</th><td><span class="bg-[#BCFF2F] px-2 py-0.5 rounded font-semibold">485,000 &micro;Tari</span></td></tr>
-              <tr><th class="font-semibold text-black/60">Juror fees</th><td>5,000 &micro;Tari &times; 3 jurors &middot; all claimed</td></tr>
-              <tr><th class="font-semibold text-black/60">Court component</th><td class="font-mono text-xs sm:text-sm break-all">component_c10f&hellip;eeb8</td></tr>
-              <tr><th class="font-semibold text-black/60">Settle transaction</th><td class="font-mono text-xs sm:text-sm">81c99091&hellip;</td></tr>
+            <tbody id="rulingTableBody">
+              <tr><td>Reading the live record from the court…</td></tr>
             </tbody>
           </table>
         </div>
       </div>
-      <p class="text-sm text-black/60 mt-4">The payer got 485,000 micro-Tari back, the principal less the 15,000 juror fees, paid first. Each juror claimed 5,000. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute. <a class="link link-hover font-semibold" href="#/live">See the full record &rarr;</a></p>
+      <p id="rulingNote" class="text-sm text-black/60 mt-4">Reading the live record from the court… <a class="link link-hover font-semibold" href="#/live">See the full record &rarr;</a></p>
     </div>
   </section>
 
@@ -393,7 +354,7 @@
         <div class="collapse collapse-plus bg-white shadow-md ring-1 ring-black/5">
           <input type="radio" name="faq">
           <div class="collapse-title text-lg font-bold">What does the loser actually pay?</div>
-          <div class="collapse-content"><p>The juror fees. In dispute #0 the amount was 500,000 &micro;Tari: the payer was refunded 485,000 and the three jurors took 5,000 each, paid from the losing side. The winner is never charged for being right.</p></div>
+          <div class="collapse-content"><p id="faqLoserPay">The first dispute's numbers are read live from the court…</p></div>
         </div>
       </div>
     </div>
@@ -425,7 +386,7 @@
         VERDICT
       </p>
       <p class="text-sm text-black/70 mt-4 max-w-md">A bonded-jury court for Tari Ootle escrows. Three bonded strangers rule, the loser pays, and the escrow itself carries out the sentence.</p>
-      <p class="flex items-center gap-2 text-sm font-semibold mt-4"><span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#31bd65] opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-[#31bd65]"></span></span>Mainnet &middot; court live &middot; dispute #0 settled</p>
+      <p id="footerLiveStatus" class="flex items-center gap-2 text-sm font-semibold mt-4"><span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#31bd65] opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-[#31bd65]"></span></span>Mainnet · court live</p>
     </div>
     <div>
       <h3 class="font-mono text-xs font-bold tracking-widest text-black/50">PRODUCT</h3>
@@ -442,7 +403,6 @@
         <li><span class="block text-black/50">Court template</span><a class="font-mono break-all link link-hover" href="#/live">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</a></li>
         <li><span class="block text-black/50">Milestone escrow template</span><a class="font-mono break-all link link-hover" href="#/live">template_7f4f64ae9fd2e0f3b1062071fe6c169feb84c671c2b0cafda882ba82b1f07262</a></li>
         <li><span class="block text-black/50">Payment escrow template</span><a class="font-mono break-all link link-hover" href="#/live">template_8cdf3c6c92f4c5454b9866a5b77621227153d76df9169b43030cad052cf32f0a</a></li>
-        <li><span class="block text-black/50">Dispute #0 settle</span><a class="font-mono break-all link link-hover" href="#/live">81c99091</a></li>
       </ul>
     </div>
     <div>
@@ -458,11 +418,13 @@
     <div class="mx-auto max-w-6xl px-4 sm:px-6 py-4 flex flex-wrap gap-x-6 gap-y-2 items-center justify-between text-sm">
       <span>&copy; 2026 Verdict &middot; Built on Tari Ootle</span>
       <span>AI-agent-assisted build, disclosed</span>
-      <span class="text-white/70">Dispute #0 is live Tari mainnet data. Sample disputes are labelled on every page.</span>
+      <span class="text-white/70">Every dispute on this site is live Tari mainnet data, read from the indexer.</span>
     </div>
   </div>
 </footer>
 
+<script src="https://universe.tari.mw/tari-connector.js"></script>
+<script src="https://universe.tari.mw/tari-connect.js"></script>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

@@ -1,7 +1,6 @@
 /* Verdict brand stylesheet: OKX tokens and page layout.
- * Component styles live in rare-ui.css, kept separate. Load styles.css
- * first, then rare-ui.css. daisyUI (daisyui.css) and Tailwind
- * (tailwind.js) load before both, and carry the homepage components.
+ * daisyUI (daisyui.css) and Tailwind (tailwind.js) load before this
+ * and carry the homepage components.
  */
 :root {
   --bg: #fafafa;

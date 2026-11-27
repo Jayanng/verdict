@@ -1,9 +1,10 @@
 // Verdict shared rules, mirrored from templates/verdict/src/lib.rs at 64cbb43.
 //
 // This module is pure logic with no DOM and no network. The browser app and
-// the Node test suite both import it, so the proof page recomputes exactly
+// the Node test suite both import it, so the pages recompute exactly
 // what the template computes. No values here are chain data. Anything the
-// page shows as live must come from the indexer, which is not wired yet.
+// page shows as live comes from the public indexer through src/live-client.js,
+// and every action goes through the user's own Sapient wallet.
 
 export const PANEL_SIZE = 3;
 export const APPEAL_PANEL_SIZE = 7;

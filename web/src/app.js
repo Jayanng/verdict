@@ -1,14 +1,16 @@
-// Verdict web app: hash router, pages, and the proof-page tamper checks.
-// Static site, no build step. All hashing runs in the browser with the pure
-// SHA-256 in src/verdict.js. Dispute #0 is live Tari mainnet data, from
-// src/live-dispute.js; the other disputes are samples, labelled on the
-// page. The live path via Sapient, for opening disputes from this site,
-// is not wired yet.
+// Verdict web app: hash router, live pages, and wallet actions.
+//
+// Static site, no build step. Everything on the page comes from the
+// public mainnet indexer or the user's own Sapient wallet. There is no
+// simulation, no sample data, and no hardcoded dispute values: the
+// home page's Dispute 0 record is populated from a live indexer read
+// of the court component, and every action submits a real transaction
+// the user approves in their wallet. If the indexer cannot be reached,
+// the page says so plainly instead of showing stale values.
 
-import { SAMPLE } from "./sample-data.js";
-import { LIVE } from "./live-dispute.js";
 import {
   PANEL_SIZE,
+  APPEAL_PANEL_SIZE,
   JUROR_FEE,
   BOND_FLOOR,
   EVIDENCE_LIMIT,
@@ -16,21 +18,84 @@ import {
   DRAW_DOMAIN_FIRST,
   VOTE_PAY,
   VOTE_REFUND,
+  VOTE_SPLIT,
+  VOTE_REFUSE,
   VOTE_LABELS,
   derivePanel,
   majorityOutcome,
-  settleAmounts,
-  callerRuleCheck,
   sha256Hex,
-  voteCommitmentBytes,
 } from "./verdict.js";
-import { SimCourt, NO_OUTCOME, SIM_VOTE_LABELS } from "./simulation.js";
+import {
+  TARI_RESOURCE,
+  COURT_COMPONENT,
+  firstRoundWindows,
+  appealWindows,
+  disputeStatus,
+  voteCommitment,
+  randomSaltHex,
+  registerJurorInstructions,
+  fundEscrowInstructions,
+  openAppealInstructions,
+  openDisputeInstructions,
+  drawJuryInstructions,
+  rescheduleDrawInstructions,
+  replaceJuryInstructions,
+  commitVoteInstructions,
+  revealVoteInstructions,
+  settleInstructions,
+  closeNoRulingInstructions,
+  claimFeeInstructions,
+  submitEvidenceInstructions,
+  drawAppealJuryInstructions,
+  rescheduleAppealDrawInstructions,
+  commitAppealVoteInstructions,
+  revealAppealVoteInstructions,
+  replaceAppealJuryInstructions,
+  createPaymentEscrowInstructions,
+  createMilestoneEscrowInstructions,
+  markDeliveredInstructions,
+  approveEscrowInstructions,
+  stealthRegisterJurorFollowUps,
+  stealthFundFollowUps,
+  stealthOpenAppealFollowUps,
+  instructionsOp,
+  withdrawStealthOp,
+} from "./live.js";
+import {
+  fetchEpoch,
+  fetchCourtState,
+  fetchEscrowState,
+  submitAndFinalize,
+  connectWallet,
+  disconnectWallet,
+  fetchCapabilities,
+  fetchTariBalance,
+  requestPrivateView,
+  chooseFundingPath,
+  saveVoteSalt,
+  loadVoteSalt,
+  clearVoteSalt,
+  shortTx,
+  decodeExecutionResult,
+} from "./live-client.js";
+import { ownerKeyOf } from "./address.js";
 
 const REPO = "https://github.com/Jayanng/verdict";
-const COURT_COMPONENT = "sample-component-court";
 
 const page = document.getElementById("page");
 const HOME_HTML = page.innerHTML;
+
+// ----- live state (refreshed from the indexer) -----
+
+let wallet = null;
+let court = null;
+let epoch = null;
+let liveError = null;
+let tariBalance = null;
+let capabilities = {};
+let escrowCache = new Map();
+
+// ----- small helpers -----
 
 function esc(value) {
   return String(value)
@@ -41,6 +106,10 @@ function esc(value) {
 }
 
 function fmt(n) {
+  if (n === null || n === undefined) return "0";
+  if (typeof n === "bigint") {
+    return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
   return Number(n).toLocaleString("en-US");
 }
 
@@ -49,665 +118,1115 @@ function shortHex(hex) {
   return hex.length > 20 ? `${hex.slice(0, 10)}...${hex.slice(-6)}` : hex;
 }
 
-function sampleNote(text) {
-  return `<div class="sample-note"><b>Sample data.</b> ${text}</div>`;
+function fmtTari(n) {
+  // Micro-Tari to TARI at divisibility 6, trimming trailing zeros.
+  const value = Number(n) / 1e6;
+  return `${value.toFixed(6).replace(/\.?0+$/, "")} TARI`;
+}
+
+function shortAddr(addr) {
+  if (!addr) return "";
+  return addr.length > 20 ? `${addr.slice(0, 14)}...${addr.slice(-6)}` : addr;
 }
 
 function liveNote(text) {
-  return `<div class="live-note"><b>Live on Tari mainnet.</b> ${text}</div>`;
+  return `<div class="alert alert-success shadow-sm mt-4"><span><b>Live on Tari mainnet.</b> ${text}</span></div>`;
 }
 
-function statusPill(status) {
-  if (status === "settled") return `<span class="rui-pill green">Settled</span>`;
-  return `<span class="rui-pill amber">${esc(status)}</span>`;
+function warnNote(text) {
+  return `<div class="alert alert-warning shadow-sm mt-4"><span>${text}</span></div>`;
 }
 
-function scrollToSection(id) {
-  const el = document.getElementById(id);
-  if (el) el.scrollIntoView({ behavior: "smooth" });
+function errorNote(text) {
+  return `<div class="alert alert-error shadow-sm mt-4"><span>${text}</span></div>`;
+}
+
+function outcomeLabel(outcome) {
+  if (outcome === VOTE_PAY) return "Pay";
+  if (outcome === VOTE_REFUND) return "Refund";
+  if (outcome === VOTE_SPLIT) return "Split";
+  return "No ruling";
+}
+
+function statusBadge(dispute) {
+  const status = disputeStatus(dispute);
+  if (status === "settled") return `<span class="badge badge-success">Settled</span>`;
+  if (status === "closed, no ruling") return `<span class="badge badge-neutral">Closed, no ruling</span>`;
+  if (status === "under appeal") return `<span class="badge badge-warning">Under appeal</span>`;
+  return `<span class="badge badge-info">${esc(status)}</span>`;
+}
+
+async function refreshLive() {
+  try {
+    const [nextEpoch, nextCourt] = await Promise.all([fetchEpoch(), fetchCourtState()]);
+    epoch = nextEpoch;
+    court = nextCourt;
+    liveError = null;
+  } catch (error) {
+    liveError = error.message || String(error);
+  }
+  renderEpochBadge();
+}
+
+async function fetchEscrowCached(component) {
+  if (escrowCache.has(component)) return escrowCache.get(component);
+  const state = await fetchEscrowState(component);
+  escrowCache.set(component, state);
+  return state;
+}
+
+// ----- wallet -----
+
+function renderEpochBadge() {
+  const badge = document.getElementById("epochBadge");
+  if (!badge) return;
+  if (liveError) {
+    badge.textContent = "Indexer unreachable";
+    badge.classList.add("badge-error");
+    return;
+  }
+  badge.classList.remove("badge-error");
+  badge.textContent = epoch === null ? "Epoch …" : `Epoch ${fmt(epoch)} · live`;
+}
+
+function renderWalletButton() {
+  const button = document.getElementById("walletBtn");
+  if (!button) return;
+  if (wallet) {
+    button.textContent = shortAddr(wallet.walletAddress);
+    button.classList.remove("btn-outline");
+    button.classList.add("btn-primary");
+    button.title = `Connected: ${wallet.walletAddress} (${wallet.network})`;
+  } else {
+    button.textContent = "Connect wallet";
+    button.classList.add("btn-outline");
+    button.classList.remove("btn-primary");
+    button.title = "Connect your Sapient wallet";
+  }
+}
+
+async function connect() {
+  try {
+    wallet = await connectWallet();
+  } catch (error) {
+    if (error && error.code === 4001) return false;
+    if (error && error.message === "no-wallet") {
+      alert("No wallet found. Install Sapient from sapient.tari.mw, then connect again.");
+      return false;
+    }
+    alert(`Could not connect the wallet: ${error.message || error}`);
+    return false;
+  }
+  if (wallet.network !== "mainnet") {
+    alert(`Your wallet is on ${wallet.network}. Switch it to mainnet to use Verdict, or the transactions will not land on the court.`);
+  }
+  try {
+    capabilities = await fetchCapabilities(wallet.provider);
+  } catch {
+    capabilities = {};
+  }
+  try {
+    tariBalance = await fetchTariBalance(wallet.provider);
+  } catch {
+    tariBalance = null;
+  }
+  // Read the private balance when the wallet supports it, so funding
+  // choices use real numbers instead of a "0" placeholder. Read-only,
+  // never authorizes a spend. Declining just leaves the private
+  // balance hidden, and the app falls back to the public balance.
+  if (capabilities.stealthWithdraw && !capabilities.privateViewGranted) {
+    try {
+      const granted = await requestPrivateView(wallet.provider);
+      if (granted) tariBalance = await fetchTariBalance(wallet.provider);
+    } catch {
+      // View access declined; the public balance is still usable.
+    }
+  }
+  renderWalletButton();
+  return true;
+}
+
+async function disconnect() {
+  try {
+    await disconnectWallet();
+  } catch {
+    // The wallet may not support disconnect; forgetting locally is enough.
+  }
+  wallet = null;
+  tariBalance = null;
+  capabilities = {};
+  renderWalletButton();
+}
+
+// ----- transaction runner -----
+
+// Submit one operation through the wallet trio and track it to
+// finalization on the indexer. statusEl is an element that shows
+// progress. Returns {transactionId, finalized}. Throws with the
+// wallet's or the chain's reason when the user declines or the call
+// is refused; a 4001 (user declined) is returned as {declined: true}.
+async function runTx(operation, statusEl, label) {
+  const setStatus = (text) => {
+    if (statusEl) {
+      statusEl.classList.remove("hidden");
+      statusEl.innerHTML = esc(text);
+    }
+  };
+  try {
+    setStatus(`${label}: waiting for approval in the wallet…`);
+    const { transactionId, finalized } = await submitAndFinalize(wallet.provider, operation, {
+      onStatus: (text) => setStatus(`${label}: ${text}`),
+    });
+    setStatus(`${label}: confirmed on chain, transaction ${shortTx(transactionId)}.`);
+    escrowCache.clear();
+    await refreshLive();
+    return { transactionId, finalized };
+  } catch (error) {
+    if (error && error.code === 4001) {
+      setStatus(`${label}: declined in the wallet, nothing was submitted.`);
+      return { declined: true };
+    }
+    setStatus(`${label}: failed, ${esc(error.message || error)}`);
+    throw error;
+  }
+}
+
+// Build the operation for a call that takes a bucket (register_juror,
+// fund, open_appeal), choosing the stealth path when the private
+// balance covers the amount and the revealed path when the public
+// balance does. Throws with a plain message when neither balance
+// covers it.
+function bucketOperation(kind, args) {
+  const amount = args.amount;
+  const resourceAddress = (tariBalance && tariBalance.resourceAddress) || TARI_RESOURCE;
+  const path = chooseFundingPath(tariBalance, amount);
+  if (path === "stealth") {
+    if (kind === "register_juror") {
+      return withdrawStealthOp(resourceAddress, amount, "bond", stealthRegisterJurorFollowUps(), [COURT_COMPONENT]);
+    }
+    if (kind === "fund") {
+      return withdrawStealthOp(resourceAddress, amount, "escrow-fund", stealthFundFollowUps(args.escrow), [args.escrow]);
+    }
+    if (kind === "open_appeal") {
+      return withdrawStealthOp(resourceAddress, amount, "appeal-fee", stealthOpenAppealFollowUps(args.disputeId, args.drawDelay), [COURT_COMPONENT]);
+    }
+  }
+  if (path === "revealed") {
+    if (!wallet) throw new Error("connect the wallet first");
+    if (kind === "register_juror") {
+      return instructionsOp(registerJurorInstructions(wallet.account, amount));
+    }
+    if (kind === "fund") {
+      return instructionsOp(fundEscrowInstructions(wallet.account, args.escrow, amount));
+    }
+    if (kind === "open_appeal") {
+      return instructionsOp(openAppealInstructions(wallet.account, args.disputeId, args.drawDelay, amount));
+    }
+  }
+  const have = tariBalance
+    ? `${fmt(tariBalance.confidentialAmount)} private, ${fmt(tariBalance.amount)} public`
+    : "no balance read";
+  throw new Error(`insufficient TARI balance for ${fmt(amount)} micro-Tari (you have ${have}). Fund the wallet first, or unshield some TARI in Sapient so the fee can be paid from the public balance.`);
+}
+
+// ----- home page: live Dispute 0 -----
+
+function disputeById(id) {
+  if (!court) return null;
+  return court.disputes.find((d) => d.id === id) || null;
+}
+
+function populateHomeLive() {
+  const d0 = court ? disputeById(0) : null;
+  const set = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  const setHtml = (id, html) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  };
+  if (liveError || !d0) {
+    set("heroBadge", "Live on mainnet · indexer unreachable");
+    set("heroRuling", "Live data unavailable");
+    set("heroSettleEpoch", "—");
+    set("heroPrincipal", "—");
+    set("heroRefund", "—");
+    set("heroFees", "—");
+    set("heroNote", "");
+    set("heroLiveEpoch", "indexer unreachable");
+    set("statFirstDispute", "—");
+    set("statFirstDisputeDesc", "Live data unavailable");
+    set("rulingNote", "");
+    setHtml("rulingTimeline", `<li class="alert alert-error">Live data unavailable right now: ${esc(liveError || "the court has no disputes yet")}. The court is on Tari mainnet; this page could not reach the indexer, so no values are shown rather than stale ones.</li>`);
+    setHtml("rulingTableBody", `<tr><td colspan="2">Live data unavailable: ${esc(liveError || "the court has no disputes yet")}.</td></tr>`);
+    set("faqLoserPay", "The first dispute's numbers are read live from the court; the indexer could not be reached right now, so they are not shown here.");
+    set("footerLiveStatus", "Mainnet · indexer unreachable");
+    return;
+  }
+  const outcome = outcomeLabel(d0.outcome);
+  const total = d0.payerAmount + d0.payeeAmount + d0.feesPaid;
+  const outcomeVotes = d0.reveals.filter((r) => r.vote === d0.outcome).length;
+  set("heroBadge", `Live on mainnet · first ruling ${disputeStatus(d0)}`);
+  set("heroRuling", `Ruling: ${outcome}`);
+  // The settle epoch is the first epoch after the reveal deadline.
+  set("heroSettleEpoch", `epoch ${d0.revealDeadline + 1}`);
+  set("heroPrincipal", `${fmt(total)} µTari`);
+  set("heroRefund", `${fmt(d0.payerAmount)} µTari`);
+  set("heroFees", `${fmt(JUROR_FEE)} × ${d0.panel.length} · claimed`);
+  set("heroNote", `All ${d0.panel.length} jurors voted ${outcome.toLowerCase()}, ${outcomeVotes} to ${d0.panel.length - outcomeVotes}. The losing side covered the ${fmt(d0.feesPaid)} µTari in juror fees.`);
+  set("heroLiveEpoch", `epoch ${fmt(epoch)}`);
+  set("statFirstDispute", disputeStatus(d0) === "settled" ? "Settled" : disputeStatus(d0));
+  set("statFirstDisputeDesc", `${outcome} · payer made whole minus fees`);
+  set("rulingNote", `The payer got ${fmt(d0.payerAmount)} micro-Tari back, the principal less the ${fmt(d0.feesPaid)} juror fees, paid first. Each juror claimed ${fmt(JUROR_FEE)}. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute.`);
+  setHtml("rulingTimeline", rulingTimelineHtml(d0));
+  setHtml("rulingTableBody", rulingTableHtml(d0));
+  set("faqLoserPay", `In dispute #0 the amount was ${fmt(total)} µTari: the payer was refunded ${fmt(d0.payerAmount)} and the ${d0.panel.length} jurors took ${fmt(JUROR_FEE)} each, paid from the losing side. The winner is never charged for being right.`);
+  set("footerLiveStatus", `Mainnet · court live · dispute #0 ${disputeStatus(d0)}`);
+}
+
+function rulingTimelineHtml(d) {
+  const settled = disputeStatus(d) === "settled";
+  const steps = [
+    { epoch: `epoch ${d.openEpoch}`, label: "Opened" },
+    { epoch: `epoch ${d.drawEpoch}`, label: "Panel drawn" },
+    { epoch: `by epoch ${d.commitDeadline}`, label: "Votes committed" },
+    { epoch: `epoch ${d.revealDeadline}`, label: "Votes revealed" },
+    { epoch: `epoch ${d.revealDeadline + 1}`, label: settled ? `Settled · ${outcomeLabel(d.outcome)}` : "Settle from here" },
+  ];
+  return steps
+    .map(
+      (s, i) => `<li>
+        <div class="timeline-start font-mono text-xs">${esc(s.epoch)}</div>
+        <div class="timeline-middle"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#BCFF2F] text-black text-xs font-bold">&#10003;</span></div>
+        <div class="timeline-end timeline-box">${esc(s.label)}</div>
+        ${i < steps.length - 1 ? `<hr class="bg-[#BCFF2F]">` : ""}
+      </li>`,
+    )
+    .join("");
+}
+
+function rulingTableHtml(d) {
+  const total = d.payerAmount + d.payeeAmount + d.feesPaid;
+  const settled = disputeStatus(d) === "settled";
+  const statusCell = settled
+    ? `<span class="badge badge-success">SETTLED</span> <span class="badge badge-primary">RULING: ${esc(outcomeLabel(d.outcome).toUpperCase())}</span>`
+    : `${statusBadge(d)}`;
+  return `
+    <tr><th class="w-40 font-semibold text-black/60">Status</th><td>${statusCell}</td></tr>
+    <tr><th class="font-semibold text-black/60">Escrow</th><td>Payment escrow</td></tr>
+    <tr><th class="font-semibold text-black/60">Amount in dispute</th><td>${fmt(total)} &micro;Tari (${fmtTari(total)})</td></tr>
+    <tr><th class="font-semibold text-black/60">Refunded to payer</th><td><span class="bg-[#BCFF2F] px-2 py-0.5 rounded font-semibold">${fmt(d.payerAmount)} &micro;Tari</span></td></tr>
+    <tr><th class="font-semibold text-black/60">Juror fees</th><td>${fmt(JUROR_FEE)} &micro;Tari &times; ${d.panel.length} jurors &middot; ${d.claims.filter((c) => c.claimed).length} of ${d.claims.length} claimed</td></tr>
+    <tr><th class="font-semibold text-black/60">Court component</th><td class="font-mono text-xs sm:text-sm break-all">${esc(COURT_COMPONENT)}</td></tr>
+    <tr><th class="font-semibold text-black/60">Escrow component</th><td class="font-mono text-xs sm:text-sm break-all">${esc(d.escrow)}</td></tr>`;
 }
 
 // ----- disputes list -----
 
 function renderApp() {
-  const rows = SAMPLE.disputes.map((d) => {
-    const outcome = d.outcome ? d.outcome : "open";
-    return `<div class="dispute-row">
-      <div class="body">
-        <h3><a href="#/dispute/${d.id}">Dispute #${d.id}: ${esc(d.title)}</a></h3>
-        <p>${esc(d.escrowType)} between ${esc(d.payer)} and ${esc(d.payee)}.</p>
-        <div class="meta">
-          <span>Principal <b>${fmt(d.principal)} &micro;T</b></span>
-          <span>Status <b>${esc(d.status)}</b></span>
-          <span>Outcome <b>${esc(outcome)}</b></span>
-        </div>
-      </div>
-      ${statusPill(d.status)}
-    </div>`;
-  }).join("");
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Disputes.</h2>
-          <p class="sec-note">Every dispute is a proof page: draw inputs, panel, commits, reveals, ruling, and the caller rule. Click one to check it.</p>
-        </div>
-        ${liveNote(`Dispute #0 ran live on Tari mainnet on ${esc(LIVE.date)} and settled refund, 3 to 0. The payer got ${fmt(LIVE.dispute.payerAmount)} micro-Tari back. The payer, payee, and jurors are test accounts run by the team, disclosed as such.`)}
-        <div class="rui-card mt-24" style="padding: 4px 26px;">
-          <div class="dispute-row">
-            <div class="body">
-              <h3><a href="#/live">Dispute #0: ${esc(LIVE.dispute.title)}</a></h3>
-              <p>${esc(LIVE.dispute.escrowType)} on Tari mainnet, settled ${esc(LIVE.date)}.</p>
-              <div class="meta">
-                <span>Principal <b>${fmt(LIVE.dispute.principal)} &micro;T</b></span>
-                <span>Status <b>settled</b></span>
-                <span>Outcome <b>refund, 3 to 0</b></span>
-              </div>
-            </div>
-            <span class="rui-pill green">Live</span>
-          </div>
-        </div>
-        ${sampleNote("These three disputes are samples, generated from the template rules so the proof checks pass on them. No money moved, no key is a real person, and no hash is on chain.")}
-        <div class="rui-card mt-24" style="padding: 4px 26px;">${rows}</div>
-        <div class="form-actions">
-          <a class="rui-btn" href="#/open">Open a dispute</a>
-          <a class="rui-btn rui-btn-ghost" href="#/juror">Become a juror</a>
-        </div>
-      </div>
+  if (liveError || !court) {
+    page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+      <h1 class="text-3xl font-bold">Disputes</h1>
+      ${errorNote(`Live data unavailable right now: ${esc(liveError || "the court has no disputes yet")}. The court is on Tari mainnet; this page could not reach the indexer, so no disputes are shown rather than stale ones.`)}
     </section>`;
-  window.scrollTo(0, 0);
-}
-
-// ----- live mainnet dispute -----
-
-function renderLive() {
-  const d = LIVE.dispute;
-  const timeline = [
-    { step: "Escrow funded", epoch: "before open", tx: LIVE.dispute.fundTx, fee: LIVE.dispute.fundTxFee },
-    { step: "Dispute opened", epoch: String(d.openEpoch), tx: d.openTx, fee: d.openTxFee },
-    { step: "Jury drawn", epoch: String(d.drawEpoch), tx: d.drawTx, fee: d.drawTxFee },
-    { step: "Votes committed", epoch: `by ${d.commitDeadlineEpoch}`, tx: d.commitTxs.join(", "), fee: null },
-    { step: "Votes revealed", epoch: String(d.revealEpoch), tx: d.revealTxs.join(", "), fee: null },
-    { step: "Settled", epoch: `from ${d.settleEpoch}`, tx: d.settleTx, fee: d.settleTxFee },
-  ];
-  const timelineRows = timeline.map((row) => `<tr>
-      <td>${esc(row.step)}</td>
-      <td>${esc(row.epoch)}</td>
-      <td class="mono">${esc(row.tx)}</td>
-      <td>${row.fee === null ? "see log" : `${fmt(row.fee)} &micro;T`}</td>
-    </tr>`).join("");
-  const panelRows = d.panel.map((p) => `<tr>
-      <td>${esc(p.label)}</td>
-      <td class="mono">${shortHex(p.key)}</td>
-      <td>${esc(VOTE_LABELS[p.vote])}</td>
-      <td class="mono">${esc(p.commitTx)}</td>
-      <td class="mono">${esc(p.revealTx)}</td>
-    </tr>`).join("");
-  const claimRows = d.feeClaims.map((c) => `<tr>
-      <td>${esc(c.label)}</td>
-      <td>${fmt(c.amount)} &micro;T</td>
-      <td>${c.claimed ? `claimed, ${esc(c.claimTx)}` : "owed, not yet claimed"}</td>
-    </tr>`).join("");
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Dispute #${d.id}: ${esc(d.title)}</h2>
-          <p class="sec-note">${esc(d.escrowType)} on Tari mainnet, settled ${esc(LIVE.date)}. Principal ${fmt(d.principal)} micro-Tari.</p>
-        </div>
-        ${liveNote(`Every address and transaction below is on Tari mainnet. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute, and no real user is behind any party.`)}
-        <div class="form-actions" style="margin-bottom: 24px;">
-          <a class="rui-btn rui-btn-ghost" href="#/app">&larr; All disputes</a>
-          <span class="rui-pill green">Settled, live</span>
-        </div>
-        <div class="rui-card">
-          <h3>On chain addresses</h3>
-          <div class="fact-grid mt-16">
-            <div class="fact"><div class="k">Court template</div><div class="v mono">${esc(LIVE.courtTemplate)}</div></div>
-            <div class="fact"><div class="k">Court component</div><div class="v mono">${esc(LIVE.courtComponent)}</div></div>
-            <div class="fact"><div class="k">Payment escrow template</div><div class="v mono">${esc(LIVE.paymentEscrowTemplate)}</div></div>
-            <div class="fact"><div class="k">Escrow component</div><div class="v mono">${esc(LIVE.escrowComponent)}</div></div>
-            <div class="fact"><div class="k">Milestone escrow template</div><div class="v mono">${esc(LIVE.milestoneEscrowTemplate)}</div></div>
-            <div class="fact"><div class="k">Court publish fee</div><div class="v">${fmt(LIVE.courtTemplateFee)} &micro;T</div></div>
-            <div class="fact"><div class="k">Court publish record</div><div class="v mono">${esc(LIVE.courtTemplateTx)}</div></div>
-            <div class="fact"><div class="k">Escrow publish records</div><div class="v mono">${esc(LIVE.paymentEscrowTemplateTx)}<br>${esc(LIVE.milestoneEscrowTemplateTx)}</div></div>
-          </div>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Timeline, epoch by epoch</h3>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th><th>Fee</th></tr></thead><tbody>${timelineRows}</tbody></table></div>
-          <p class="sec-note" style="margin-top: 12px;">The draw ran only in the locked epoch, commits only up to the deadline epoch, reveals only in the reveal epoch, and settle only once the reveal window had passed. Early attempts were refused by the court, and each refusal is visible in the driver log.</p>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Panel, 3 jurors drawn</h3>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th><th>Vote</th><th>Commit</th><th>Reveal</th></tr></thead><tbody>${panelRows}</tbody></table></div>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Ruling: ${esc(d.outcome)}</h3>
-          <p class="lede" style="margin-top: 8px;">${esc(d.ruling)}</p>
-          <div class="fact-grid mt-24">
-            <div class="fact"><div class="k">Payer amount, net of fees</div><div class="v">${fmt(d.payerAmount)} &micro;T</div></div>
-            <div class="fact"><div class="k">Payee amount</div><div class="v">${fmt(d.payeeAmount)} &micro;T</div></div>
-            <div class="fact"><div class="k">Juror fees, paid first</div><div class="v">${fmt(d.fees)} &micro;T</div></div>
-            <div class="fact"><div class="k">Majority</div><div class="v">3 of 3 jurors</div></div>
-            <div class="fact"><div class="k">Settlement record</div><div class="v mono">${esc(d.settleTx)}</div></div>
-          </div>
-          <p class="sec-note" style="margin-top: 16px;">Payee, payer net, and fees sum to the principal exactly. The escrow's own code moved its own vault on the court's ruling, and the court never touched the money.</p>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Juror fee claims</h3>
-          <p class="sec-note">Each juror claimed ${fmt(d.jurorFee)} micro-Tari, by naming their own account.</p>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table></div>
-        </div>
-      </div>
-    </section>`;
-  window.scrollTo(0, 0);
-}
-
-// ----- dispute detail and proof page -----
-
-function disputeById(id) {
-  return SAMPLE.disputes.find((d) => d.id === id);
-}
-
-function renderDispute(id) {
-  const d = disputeById(id);
-  if (!d) {
-    page.innerHTML = `<section class="section tight"><div class="wrap">
-      <h2>No such dispute.</h2>
-      <p class="lede">Dispute #${esc(id)} is not in the sample set.</p>
-      <div class="form-actions"><a class="rui-btn" href="#/app">Back to disputes</a></div>
-    </div></section>`;
-    window.scrollTo(0, 0);
     return;
   }
-  const majority = d.reveals.length
-    ? majorityOutcome(d.reveals.map((r) => r.vote), d.panel.length)
-    : null;
-  const panelRows = d.panel.map((p) => `<tr>
-      <td>${esc(p.label)}</td>
-      <td class="mono">${shortHex(p.key)}</td>
-    </tr>`).join("");
-  const voteRows = d.commits.map((c) => `<tr>
-      <td>${esc(c.jurorLabel)}</td>
-      <td>${esc(VOTE_LABELS[c.vote])}</td>
-      <td class="mono">${shortHex(c.commitment)}</td>
-      <td><button class="rui-btn rui-btn-sm rui-btn-ghost" type="button" data-verify-commit='${esc(JSON.stringify(c))}' data-dispute="${d.id}">Verify</button></td>
-      <td class="verify-result"></td>
-    </tr>`).join("") || `<tr><td colspan="5">No votes yet. The panel is drawn and voting is open.</td></tr>`;
-  const evidenceRows = d.evidence.map((item) => `<div class="rui-check" data-evidence>
-      <span class="mark">&#10003;</span>
-      <div class="body">
-        <div class="t">${esc(item.side)} evidence #${item.index}, ${fmt(item.bytes_len)} bytes</div>
-        <div class="d">${esc(item.text)}</div>
-        <div class="mono">stored hash ${esc(item.sha256)}</div>
-        <div class="mono">location ${esc(item.uri)}</div>
-        <div class="form-actions" style="margin-top: 10px;">
-          <button class="rui-btn rui-btn-sm" type="button" data-check-evidence='${esc(JSON.stringify(item))}'>Check hash now</button>
-        </div>
-        <div class="result-box hidden"></div>
+  page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-3xl font-bold">Disputes</h1>
+        <p class="text-black/60 mt-1">Every dispute on the court, read live from the indexer. Epoch ${fmt(epoch)}.</p>
       </div>
-    </div>`).join("");
-  const ruling = d.status === "settled" ? `
-    <div class="rui-card mt-24">
-      <h3>Ruling: ${esc(d.outcome)}</h3>
-      <p class="lede" style="margin-top: 8px;">${esc(d.ruling)}</p>
-      <div class="fact-grid mt-24">
-        <div class="fact"><div class="k">Payee amount</div><div class="v">${fmt(d.payeeAmount)} &micro;T</div></div>
-        <div class="fact"><div class="k">Payer amount, net of fees</div><div class="v">${fmt(d.payerAmount)} &micro;T</div></div>
-        <div class="fact"><div class="k">Juror fees, paid first</div><div class="v">${fmt(d.fees)} &micro;T</div></div>
-        <div class="fact"><div class="k">Majority</div><div class="v">${majority ? `${majority.count} of ${d.reveals.length} jurors` : "none"}</div></div>
-        <div class="fact"><div class="k">Settlement record</div><div class="v mono">${esc(d.settlementTx)}</div></div>
+      <div class="flex gap-2">
+        <a href="#/open" class="btn btn-primary btn-sm">Open a dispute</a>
+        <a href="#/juror" class="btn btn-outline btn-sm">Become a juror</a>
       </div>
-      <p class="sec-note" style="margin-top: 16px;">Routing as the templates settle it: the court calls execute_ruling with the outcome and the amounts pair (payee amount, gross payer amount) in one call, the escrow returns both buckets, the payee bucket goes to the payee account the court derives from the escrow, the juror fees come first from the gross payer bucket into the fee vault, and what is left of the payer bucket goes straight to the payer account the court derives from the escrow. The settlement record above is a sample label, not a transaction on chain. Payee, payer net, and fees always sum to the principal exactly.</p>
-    </div>` : `
-    <div class="rui-card mt-24">
-      <h3>Ruling: not yet made</h3>
-      <p class="lede" style="margin-top: 8px;">The panel is drawn and voting is open. The ruling appears here once a majority reveals.</p>
-    </div>`;
-
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Dispute #${d.id}: ${esc(d.title)}</h2>
-          <p class="sec-note">${esc(d.escrowType)} between ${esc(d.payer)} and ${esc(d.payee)}. Principal ${fmt(d.principal)} micro-Tari.</p>
-        </div>
-        ${sampleNote("This dispute is a sample. Its panel really is derived from its draw hash, and every commitment and evidence hash really is the SHA-256 of the bytes it claims to cover. Check any of them below.")}
-        <div class="form-actions" style="margin-bottom: 24px;">
-          <a class="rui-btn rui-btn-ghost" href="#/app">&larr; All disputes</a>
-          ${statusPill(d.status)}
-        </div>
-        <div class="rui-card">
-          <div class="fact-grid">
-            <div class="fact"><div class="k">Escrow</div><div class="v mono">${esc(d.escrow)}</div></div>
-            <div class="fact"><div class="k">Open epoch</div><div class="v">${d.openEpoch}</div></div>
-            <div class="fact"><div class="k">Draw epoch</div><div class="v">${d.drawEpoch}</div></div>
-            <div class="fact"><div class="k">Draw round</div><div class="v">${d.round}</div></div>
-            <div class="fact"><div class="k">Payer key</div><div class="v mono">${shortHex(d.payerKey)}</div></div>
-            <div class="fact"><div class="k">Payee key</div><div class="v mono">${shortHex(d.payeeKey)}</div></div>
-            <div class="fact"><div class="k">Milestones</div><div class="v">${d.milestones.map((m) => fmt(m)).join(" + ")} &micro;T</div></div>
-            <div class="fact"><div class="k">Court</div><div class="v mono">${esc(COURT_COMPONENT)}</div></div>
-          </div>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Panel, ${d.panel.length} jurors drawn</h3>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th></tr></thead><tbody>${panelRows}</tbody></table></div>
-        </div>
-
-        <div class="rui-card mt-24">
-          <h3>Commits and reveals</h3>
-          <p class="sec-note">Each commitment is SHA-256 of (vote, salt, dispute id, juror). Press Verify to recompute one in this browser and compare it to the stored commitment.</p>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Vote</th><th>Commitment</th><th></th><th></th></tr></thead><tbody>${voteRows}</tbody></table></div>
-        </div>
-
-        ${ruling}
-
-        <div class="rui-card mt-24">
-          <h3>Evidence, hash checked at display time</h3>
-          <p class="sec-note">Each item shows the hash stored when it was posted. Press Check hash now to recompute it from the bytes.</p>
-          ${evidenceRows}
-        </div>
-
-        <div class="rui-card mt-24 lab">
-          <h3>Break it yourself: three live checks</h3>
-          <p class="lab-note">Each check runs in your browser against the published inputs. Nothing here is a canned animation, and nothing here touches a chain.</p>
-
-          <div class="lab-grid">
-            <div>
-              <h3>1. Change a draw input, watch the panel change</h3>
-              <p class="lab-note">The panel is derived from the draw hash, the dispute id, and the round, over the frozen pool of ${SAMPLE.pool.length} jurors.</p>
-              <div class="rui-field"><label for="drawHash">Draw hash, future epoch ${d.drawEpoch}</label>
-                <input class="rui-input mono" id="drawHash" value="${esc(d.drawHash)}" spellcheck="false"></div>
-              <div class="rui-field mt-16"><label for="drawDisputeId">Dispute id</label>
-                <input class="rui-input" id="drawDisputeId" type="number" value="${d.id}"></div>
-              <div class="rui-field mt-16"><label for="drawRound">Round</label>
-                <input class="rui-input" id="drawRound" type="number" value="${d.round}"></div>
-              <div class="form-actions">
-                <button class="rui-btn" type="button" id="recomputePanel">Recompute panel</button>
-                <button class="rui-btn rui-btn-ghost" type="button" id="flipDrawByte">Change one byte of the hash</button>
-              </div>
-              <div class="result-box" id="panelResult">Panel not recomputed yet. The recorded panel is ${d.panel.map((p) => esc(p.label)).join(", ")}.</div>
-            </div>
-            <div>
-              <h3>2. Change one byte of evidence, watch the hash fail</h3>
-              <p class="lab-note">The stored hash below covers the exact bytes shown. Edit one character and the check fails.</p>
-              <div class="rui-field"><label for="tamperText">Evidence bytes</label>
-                <textarea class="rui-textarea" id="tamperText" rows="4">${esc(d.evidence[0].text)}</textarea></div>
-              <div class="rui-field mt-16"><label>Stored hash</label>
-                <div class="mono" style="font-size: 12px; word-break: break-all;">${esc(d.evidence[0].sha256)}</div></div>
-              <div class="result-box" id="tamperResult">Hash not checked yet.</div>
-              <div class="form-actions">
-                <button class="rui-btn rui-btn-ghost" type="button" id="restoreEvidence">Restore original bytes</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="mt-24">
-            <h3>3. Call execute_ruling as a stranger, watch the caller rule refuse</h3>
-            <p class="lab-note">The escrow's settlement method accepts calls from exactly one component, the court named as arbitrator at creation. This check runs that published rule in your browser against the published inputs. It is not a chain call.</p>
-            <div class="form-actions">
-              <button class="rui-btn" type="button" id="callAsCourt">Call as the court</button>
-              <button class="rui-btn rui-btn-ghost" type="button" id="callAsStranger">Call as a stranger</button>
-            </div>
-            <div class="result-box" id="callerResult">No call made yet.</div>
-          </div>
-        </div>
-      </div>
-    </section>`;
-  window.scrollTo(0, 0);
-  initDisputePage(d);
+    </div>
+    <div id="disputeRows" class="mt-6 space-y-3">
+      <p class="text-black/60">Reading the escrows…</p>
+    </div>
+  </section>`;
+  renderDisputeRows();
 }
 
-function initDisputePage(d) {
-  page.querySelectorAll("[data-verify-commit]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const commit = JSON.parse(button.dataset.verifyCommit);
-      const disputeId = Number(button.dataset.dispute);
-      const expected = sha256Hex(
-        voteCommitmentBytes(commit.vote, commit.salt, disputeId, commit.juror),
-      );
-      const cell = button.closest("tr").querySelector(".verify-result");
-      if (expected === commit.commitment) {
-        cell.innerHTML = `<span class="rui-pill green">Match</span>`;
-      } else {
-        cell.innerHTML = `<span class="rui-pill red">Mismatch</span>`;
+async function renderDisputeRows() {
+  const rowsEl = document.getElementById("disputeRows");
+  if (!rowsEl || !court) return;
+  const rows = await Promise.all(
+    court.disputes.map(async (d) => {
+      try {
+        const escrow = await fetchEscrowCached(d.escrow);
+        return { d, escrow };
+      } catch {
+        return { d, escrow: null };
+      }
+    }),
+  );
+  if (rows.length === 0) {
+    rowsEl.innerHTML = `<div class="card bg-base-100 shadow-sm border border-black/10"><div class="card-body">
+      <p>No disputes yet. The court is live and waiting for its first case.</p>
+      <div class="card-actions"><a href="#/open" class="btn btn-primary btn-sm">Open the first dispute</a></div>
+    </div></div>`;
+    return;
+  }
+  rowsEl.innerHTML = rows
+    .map(({ d, escrow }) => {
+      const principal = escrow ? (escrow.kind === "payment" ? escrow.amount : escrow.total) : null;
+      const kind = escrow ? (escrow.kind === "payment" ? "Payment escrow" : "Milestone escrow") : "Escrow state unavailable";
+      return `<a href="#/dispute/${d.id}" class="card bg-base-100 shadow-sm border border-black/10 hover:border-black/30 block">
+        <div class="card-body py-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="card-title text-lg">Dispute #${d.id}</h2>
+            ${statusBadge(d)}
+          </div>
+          <p class="text-sm text-black/60">${esc(kind)} · ${principal === null ? "principal unreadable" : `${fmt(principal)} µTari`}${d.settled ? ` · ruling ${esc(outcomeLabel(d.outcome).toLowerCase())}` : ""} · opened epoch ${fmt(d.openEpoch)} · draw epoch ${fmt(d.drawEpoch)}</p>
+        </div>
+      </a>`;
+    })
+    .join("");
+}
+
+// ----- dispute detail -----
+
+function utf8ToBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64) {
+  const binary = atob(b64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function evidenceText(item) {
+  if (!item || !item.uri) return null;
+  const match = /^data:text\/plain;base64,(.+)$/.exec(item.uri);
+  if (!match) return null;
+  try {
+    return base64ToUtf8(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+function evidenceHtml(items, side) {
+  const filed = items.map((item, i) => ({ item, i })).filter(({ item }) => item !== null);
+  if (filed.length === 0) return `<p class="text-sm text-black/60">No evidence filed by the ${side} yet.</p>`;
+  return filed
+    .map(({ item, i }) => {
+      const text = evidenceText(item);
+      const verified = text !== null && sha256Hex(text) === item.sha256;
+      return `<div class="border border-black/10 rounded-lg p-3 mt-2">
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <b>Item ${i}</b>
+          <span class="font-mono text-xs break-all">${esc(shortHex(item.sha256))}</span>
+          <span class="text-black/60">${fmt(item.bytesLen)} bytes</span>
+          ${text !== null ? `<span class="badge ${verified ? "badge-success" : "badge-error"}">${verified ? "hash matches" : "hash does not match"}</span>` : `<span class="badge badge-neutral">not a text item</span>`}
+        </div>
+        ${text !== null ? `<details class="mt-2"><summary class="text-sm font-semibold cursor-pointer">Read the evidence</summary><p class="text-sm whitespace-pre-wrap mt-2">${esc(text)}</p></details>` : ""}
+      </div>`;
+    })
+    .join("");
+}
+
+function windowsHtml(d) {
+  const w = firstRoundWindows(d, epoch ?? 0);
+  const aw = appealWindows(d, epoch ?? 0);
+  const rows = [
+    ["Draw", `epoch ${fmt(w.drawEpoch)}`, w.canDraw ? "open now" : d.drawn ? "done" : epoch < w.drawEpoch ? "not yet" : "missed, reschedule"],
+    ["Commit votes", `by epoch ${fmt(w.commitDeadline)}`, w.canCommit ? "open now" : "closed"],
+    ["Reveal votes", `epoch ${fmt(w.revealEpoch)}`, w.canReveal ? "open now" : "closed"],
+    ["Settle, replace, close", `from epoch ${fmt(w.revealDeadline + 1)}`, w.canSettle ? "open now" : "not yet"],
+  ];
+  if (aw) {
+    rows.push(
+      ["Appeal draw", `epoch ${fmt(aw.drawEpoch)}`, aw.canDraw ? "open now" : d.appealDrawn ? "done" : "not yet"],
+      ["Appeal commit", `by epoch ${fmt(aw.commitDeadline)}`, aw.canCommit ? "open now" : "closed"],
+      ["Appeal reveal", `epoch ${fmt(aw.revealEpoch)}`, aw.canReveal ? "open now" : "closed"],
+      ["Appeal settle", `from epoch ${fmt(aw.revealDeadline + 1)}`, aw.canSettle ? "open now" : "not yet"],
+    );
+  }
+  const next = (aw && aw.nextWindow) || w.nextWindow;
+  return `<div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+    <h3 class="card-title text-base">Timing · live epoch ${fmt(epoch)}</h3>
+    <div class="overflow-x-auto"><table class="table table-sm">
+      <thead><tr><th>Window</th><th>Epoch</th><th>State</th></tr></thead>
+      <tbody>${rows.map(([a, b, c]) => `<tr><td>${esc(a)}</td><td class="font-mono">${esc(b)}</td><td>${esc(c)}</td></tr>`).join("")}</tbody>
+    </table></div>
+    ${next ? `<p class="text-sm text-black/60 mt-2">Next: ${esc(next.action)} at epoch ${fmt(next.epoch)}. One epoch is about 20 minutes.</p>` : `<p class="text-sm text-black/60 mt-2">No window is open right now.</p>`}
+  </div></div>`;
+}
+
+async function renderDispute(id) {
+  const d = court ? disputeById(id) : null;
+  if (liveError || !court || !d) {
+    page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+      <h1 class="text-3xl font-bold">Dispute #${id}</h1>
+      ${errorNote(`Live data unavailable right now: ${esc(liveError || `dispute #${id} does not exist yet`)}. The court is on Tari mainnet; this page could not reach the indexer, so nothing is shown rather than stale values.`)}
+      <p class="mt-4"><a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a></p>
+    </section>`;
+    return;
+  }
+  page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <h1 class="text-3xl font-bold">Dispute #${d.id}</h1>
+    <p class="text-black/60 mt-1">Reading the escrow…</p>
+  </section>`;
+  let escrow = null;
+  try {
+    escrow = await fetchEscrowCached(d.escrow);
+  } catch (error) {
+    page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+      <h1 class="text-3xl font-bold">Dispute #${d.id}</h1>
+      ${errorNote(`The dispute loaded, but its escrow state could not be read: ${esc(error.message)}. The escrow component is ${esc(d.escrow)}.`)}
+      <p class="mt-4"><a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a></p>
+    </section>`;
+    return;
+  }
+  const principal = escrow.kind === "payment" ? escrow.amount : escrow.total;
+  const isJuror = wallet && d.panel.includes(wallet.ownerKey);
+  const isAppealJuror = wallet && d.appealPanel.includes(wallet.ownerKey);
+  const isPayer = wallet && escrow.payer === wallet.ownerKey;
+  const isPayee = wallet && escrow.payee === wallet.ownerKey;
+  const majority = majorityOutcome(d.reveals, PANEL_SIZE);
+  const appealMajority = d.appealed ? majorityOutcome(d.appealReveals, APPEAL_PANEL_SIZE) : null;
+  page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="text-3xl font-bold">Dispute #${d.id}</h1>
+      ${statusBadge(d)}
+    </div>
+    <p class="text-black/60 mt-1">${esc(escrow.kind === "payment" ? "Payment escrow" : "Milestone escrow")} · ${fmt(principal)} µTari · opened epoch ${fmt(d.openEpoch)} · draw epoch ${fmt(d.drawEpoch)}</p>
+    ${liveNote(`This dispute is read live from the court component. The court never holds the money; the escrow does, and only its own code moves it.`)}
+    ${windowsHtml(d)}
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">The escrow</h3>
+      <div class="overflow-x-auto"><table class="table table-sm">
+        <tbody>
+          <tr><th class="w-40">Component</th><td class="font-mono text-xs break-all">${esc(d.escrow)}</td></tr>
+          <tr><th>Kind</th><td>${esc(escrow.kind === "payment" ? "Payment escrow" : "Milestone escrow")}</td></tr>
+          <tr><th>Principal</th><td>${fmt(principal)} µTari</td></tr>
+          <tr><th>Funded</th><td>${fmt(escrow.funded)} µTari</td></tr>
+          <tr><th>Deadline</th><td>epoch ${fmt(escrow.deadline)}</td></tr>
+          <tr><th>Payer</th><td class="font-mono text-xs break-all">${esc(escrow.payer)}${isPayer ? ` <span class="badge badge-primary">you</span>` : ""}</td></tr>
+          <tr><th>Payee</th><td class="font-mono text-xs break-all">${esc(escrow.payee)}${isPayee ? ` <span class="badge badge-primary">you</span>` : ""}</td></tr>
+          ${escrow.kind === "payment" ? `<tr><th>Delivered</th><td>${escrow.delivered ? "yes" : "no"}</td></tr><tr><th>Released</th><td>${escrow.released ? "yes" : "no"}</td></tr>` : `<tr><th>Milestones</th><td>${escrow.milestones.map((m, i) => `#${i} ${fmt(m.amount)} µTari, ${m.delivered ? "delivered" : "not delivered"}, ${m.released ? "released" : "not released"}`).join("<br>")}</td></tr>`}
+          <tr><th>Frozen</th><td>${escrow.frozen ? `yes, for dispute #${escrow.frozenDisputeId}` : "no"}</td></tr>
+          <tr><th>Ruling executed</th><td>${escrow.rulingExecuted ? "yes" : "no"}</td></tr>
+          ${d.settled ? `<tr><th>Ruling</th><td>${esc(outcomeLabel(d.outcome))} · payer ${fmt(d.payerAmount)} µTari · payee ${fmt(d.payeeAmount)} µTari · juror fees ${fmt(d.feesPaid)} µTari</td></tr>` : ""}
+        </tbody>
+      </table></div>
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">The panel · ${d.panel.length} jurors</h3>
+      <p class="text-sm text-black/60">${d.commits.length} of ${d.panel.length} committed · ${d.reveals.length} of ${d.panel.length} revealed${majority.vote !== null ? ` · majority: ${esc(outcomeLabel(majority.vote).toLowerCase())} (${majority.count} of ${d.panel.length})` : " · no majority yet"}</p>
+      <ul class="mt-2 space-y-1">${d.panel.map((key) => {
+        const committed = d.commits.some((c) => c.juror === key);
+        const revealed = d.reveals.find((r) => r.juror === key);
+        return `<li class="font-mono text-xs break-all">${esc(key)} ${wallet && key === wallet.ownerKey ? `<span class="badge badge-primary">you</span>` : ""} <span class="text-black/60">${committed ? "committed" : "not committed"}${revealed ? ` · revealed ${esc(VOTE_LABELS[revealed.vote])}` : ""}</span></li>`;
+      }).join("")}</ul>
+      <div class="card-actions mt-3"><button id="verifyPanelBtn" class="btn btn-outline btn-sm">Verify the panel from the live draw hash</button></div>
+      <p id="verifyPanelResult" class="text-sm mt-2"></p>
+      ${d.appealed ? `<h4 class="font-semibold mt-4">Appeal panel · ${d.appealPanel.length} jurors</h4>
+      <p class="text-sm text-black/60">${d.appealCommits.length} of ${d.appealPanel.length} committed · ${d.appealReveals.length} of ${d.appealPanel.length} revealed${appealMajority.vote !== null ? ` · majority: ${esc(outcomeLabel(appealMajority.vote).toLowerCase())} (${appealMajority.count} of ${d.appealPanel.length})` : " · no majority yet"}</p>
+      <ul class="mt-2 space-y-1">${d.appealPanel.map((key) => {
+        const committed = d.appealCommits.some((c) => c.juror === key);
+        const revealed = d.appealReveals.find((r) => r.juror === key);
+        return `<li class="font-mono text-xs break-all">${esc(key)} ${wallet && key === wallet.ownerKey ? `<span class="badge badge-primary">you</span>` : ""} <span class="text-black/60">${committed ? "committed" : "not committed"}${revealed ? ` · revealed ${esc(VOTE_LABELS[revealed.vote])}` : ""}</span></li>`;
+      }).join("")}</ul>` : ""}
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Evidence</h3>
+      <h4 class="font-semibold text-sm mt-2">From the payer</h4>
+      ${evidenceHtml(d.payerEvidence, "payer")}
+      <h4 class="font-semibold text-sm mt-4">From the payee</h4>
+      ${evidenceHtml(d.payeeEvidence, "payee")}
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Juror fees · ${fmt(JUROR_FEE)} µTari each</h3>
+      <ul class="mt-2 space-y-1">${d.claims.map((c) => `<li class="font-mono text-xs break-all">${esc(c.juror)} ${wallet && c.juror === wallet.ownerKey ? `<span class="badge badge-primary">you</span>` : ""} <span class="text-black/60">${fmt(c.amount)} µTari · ${c.claimed ? "claimed" : "not claimed yet"}</span></li>`).join("") || `<li class="text-sm text-black/60">No fee claims yet; they appear once the dispute settles.</li>`}</ul>
+    </div></div>
+    <div id="actionsCard" class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Actions</h3>
+      <div id="actionStatus" class="alert alert-info shadow-sm hidden mt-2"><span></span></div>
+      <div id="actionList" class="mt-2 space-y-4"></div>
+    </div></div>
+    <p class="mt-6"><a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a></p>
+  </section>`;
+  wireDisputeActions(d, escrow);
+}
+
+function wireDisputeActions(d, escrow) {
+  const list = document.getElementById("actionList");
+  const statusEl = document.getElementById("actionStatus");
+  if (!list) return;
+  const w = firstRoundWindows(d, epoch ?? 0);
+  const aw = appealWindows(d, epoch ?? 0);
+  const isJuror = wallet && d.panel.includes(wallet.ownerKey);
+  const isAppealJuror = wallet && d.appealPanel.includes(wallet.ownerKey);
+  const isPayer = wallet && escrow.payer === wallet.ownerKey;
+  const isPayee = wallet && escrow.payee === wallet.ownerKey;
+  const hasCommitted = wallet && d.commits.some((c) => c.juror === wallet.ownerKey);
+  const hasRevealed = wallet && d.reveals.some((r) => r.juror === wallet.ownerKey);
+  const hasAppealCommitted = wallet && d.appealCommits.some((c) => c.juror === wallet.ownerKey);
+  const hasAppealRevealed = wallet && d.appealReveals.some((r) => r.juror === wallet.ownerKey);
+  const myClaim = wallet ? d.claims.find((c) => c.juror === wallet.ownerKey) : null;
+  const blocks = [];
+
+  const actionButton = (id, label, hint) => `<div>
+    <button id="${id}" class="btn btn-primary btn-sm">${esc(label)}</button>
+    <p class="text-sm text-black/60 mt-1">${hint}</p>
+  </div>`;
+
+  const bind = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", async () => {
+      el.disabled = true;
+      try {
+        await fn();
+      } finally {
+        el.disabled = false;
       }
     });
-  });
+  };
 
-  page.querySelectorAll("[data-check-evidence]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const item = JSON.parse(button.dataset.checkEvidence);
-      const computed = sha256Hex(item.text);
-      const box = button.closest(".rui-check").querySelector(".result-box");
-      box.classList.remove("hidden");
-      if (computed === item.sha256) {
-        box.classList.add("pass");
-        box.classList.remove("fail");
-        box.innerHTML = `<b>Hash matches.</b> Recomputed ${computed.slice(0, 16)}..., equal to the stored hash.`;
-      } else {
-        box.classList.add("fail");
-        box.classList.remove("pass");
-        box.innerHTML = `<b>Hash does not match.</b> Recomputed ${computed.slice(0, 16)}..., stored ${item.sha256.slice(0, 16)}...`;
-      }
-    });
-  });
+  const rerender = () => route();
 
-  const drawHashInput = document.getElementById("drawHash");
-  const drawDisputeInput = document.getElementById("drawDisputeId");
-  const drawRoundInput = document.getElementById("drawRound");
-  const panelResult = document.getElementById("panelResult");
-  const recordedLabels = d.panel.map((p) => p.label).join(", ");
-  document.getElementById("recomputePanel").addEventListener("click", () => {
-    try {
-      const indexes = derivePanel(
-        SAMPLE.pool,
-        drawHashInput.value.trim(),
-        Number(drawDisputeInput.value),
-        Number(drawRoundInput.value),
-        DRAW_DOMAIN_FIRST,
-        PANEL_SIZE,
-      );
-      const labels = indexes.map((i) => SAMPLE.jurors[i].label).join(", ");
-      const changed = labels !== recordedLabels;
-      panelResult.classList.toggle("pass", !changed);
-      panelResult.classList.toggle("fail", changed);
-      panelResult.innerHTML = changed
-        ? `<b>Panel changed.</b> Recomputed panel: ${esc(labels)}. Recorded panel: ${esc(recordedLabels)}.`
-        : `<b>Panel matches.</b> Recomputed panel: ${esc(labels)}, equal to the recorded panel.`;
-    } catch (error) {
-      panelResult.classList.add("fail");
-      panelResult.innerHTML = `<b>Cannot recompute.</b> ${esc(error.message)}`;
+  if (!wallet) {
+    blocks.push(`<div>
+      <p class="text-sm">Connect your Sapient wallet to act on this dispute. Anyone can read the dispute; only the wallet can submit a transaction.</p>
+      <button id="connectFromDispute" class="btn btn-primary btn-sm mt-2">Connect wallet</button>
+    </div>`);
+  }
+
+  // Anyone: draw, reschedule.
+  if (w.canDraw) blocks.push(actionButton("drawBtn", "Draw the jury", `The draw epoch is now (epoch ${fmt(w.drawEpoch)}). The panel is drawn from the live epoch hash and the eligible jurors.`));
+  if (w.canReschedule) blocks.push(actionButton("rescheduleBtn", "Reschedule the draw", `The draw epoch passed without a draw. Reschedules used so far: ${d.reschedules} of ${3}.`));
+  if (aw && aw.canDraw) blocks.push(actionButton("drawAppealBtn", "Draw the appeal jury", `The appeal draw epoch is now (epoch ${fmt(aw.drawEpoch)}).`));
+  if (aw && aw.canReschedule) blocks.push(actionButton("rescheduleAppealBtn", "Reschedule the appeal draw", `The appeal draw epoch passed without a draw. Appeal reschedules used so far: ${d.appealReschedules} of ${3}.`));
+
+  // Juror: commit and reveal, first round.
+  if (wallet && isJuror && !hasCommitted && w.canCommit) {
+    blocks.push(`<div>
+      <p class="font-semibold text-sm">Commit your vote</p>
+      <p class="text-sm text-black/60">Your vote is hidden until the reveal epoch. A random salt is generated in your browser and kept there for the reveal; it is never shown as a secret to copy.</p>
+      <div class="flex flex-wrap gap-4 mt-2">
+        ${[VOTE_PAY, VOTE_REFUND, VOTE_SPLIT, VOTE_REFUSE].map((v) => `<label class="label cursor-pointer gap-2"><input type="radio" name="voteChoice" value="${v}" class="radio radio-primary radio-sm" ${v === VOTE_REFUND ? "checked" : ""}><span class="label-text">${esc(VOTE_LABELS[v])}</span></label>`).join("")}
+      </div>
+      <button id="commitBtn" class="btn btn-primary btn-sm mt-2">Commit vote</button>
+    </div>`);
+  }
+  if (wallet && isJuror && hasCommitted && !hasRevealed && w.canReveal) {
+    const stored = loadVoteSalt(d.id, wallet.ownerKey);
+    blocks.push(`<div>
+      <p class="font-semibold text-sm">Reveal your vote</p>
+      ${stored ? `<p class="text-sm text-black/60">Your stored vote is <b>${esc(VOTE_LABELS[stored.vote])}</b>. Revealing it now makes it public on chain.</p>
+      <button id="revealBtn" class="btn btn-primary btn-sm mt-2">Reveal ${esc(VOTE_LABELS[stored.vote])}</button>`
+      : `<p class="text-sm text-black/60">No vote and salt were found in this browser. Enter the vote and the salt you committed with.</p>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <select id="revealVoteSel" class="select select-bordered select-sm">${[VOTE_PAY, VOTE_REFUND, VOTE_SPLIT, VOTE_REFUSE].map((v) => `<option value="${v}">${esc(VOTE_LABELS[v])}</option>`).join("")}</select>
+        <input id="revealSaltInput" class="input input-bordered input-sm flex-1 min-w-56" placeholder="Salt, 64 hex characters" maxlength="64">
+      </div>
+      <button id="revealManualBtn" class="btn btn-primary btn-sm mt-2">Reveal vote</button>`}
+    </div>`);
+  }
+
+  // Juror: commit and reveal, appeal round.
+  if (wallet && isAppealJuror && !hasAppealCommitted && aw && aw.canCommit) {
+    blocks.push(`<div>
+      <p class="font-semibold text-sm">Commit your appeal vote</p>
+      <p class="text-sm text-black/60">Same rule as the first round: hidden until the appeal reveal epoch, salt kept in your browser.</p>
+      <div class="flex flex-wrap gap-4 mt-2">
+        ${[VOTE_PAY, VOTE_REFUND, VOTE_SPLIT, VOTE_REFUSE].map((v) => `<label class="label cursor-pointer gap-2"><input type="radio" name="appealVoteChoice" value="${v}" class="radio radio-primary radio-sm" ${v === VOTE_REFUND ? "checked" : ""}><span class="label-text">${esc(VOTE_LABELS[v])}</span></label>`).join("")}
+      </div>
+      <button id="commitAppealBtn" class="btn btn-primary btn-sm mt-2">Commit appeal vote</button>
+    </div>`);
+  }
+  if (wallet && isAppealJuror && hasAppealCommitted && !hasAppealRevealed && aw && aw.canReveal) {
+    const stored = loadVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
+    blocks.push(`<div>
+      <p class="font-semibold text-sm">Reveal your appeal vote</p>
+      ${stored ? `<p class="text-sm text-black/60">Your stored appeal vote is <b>${esc(VOTE_LABELS[stored.vote])}</b>.</p>
+      <button id="revealAppealBtn" class="btn btn-primary btn-sm mt-2">Reveal ${esc(VOTE_LABELS[stored.vote])}</button>`
+      : `<p class="text-sm text-black/60">No appeal vote and salt were found in this browser. Enter the vote and the salt you committed with.</p>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <select id="revealAppealVoteSel" class="select select-bordered select-sm">${[VOTE_PAY, VOTE_REFUND, VOTE_SPLIT, VOTE_REFUSE].map((v) => `<option value="${v}">${esc(VOTE_LABELS[v])}</option>`).join("")}</select>
+        <input id="revealAppealSaltInput" class="input input-bordered input-sm flex-1 min-w-56" placeholder="Salt, 64 hex characters" maxlength="64">
+      </div>
+      <button id="revealAppealManualBtn" class="btn btn-primary btn-sm mt-2">Reveal appeal vote</button>`}
+    </div>`);
+  }
+
+  // Anyone: settle, replace, close.
+  if (w.canSettle) {
+    const majority = majorityOutcome(d.reveals, PANEL_SIZE);
+    blocks.push(actionButton("settleBtn", "Settle the dispute", majority.vote !== null ? `A majority is revealed: ${esc(outcomeLabel(majority.vote).toLowerCase())} (${majority.count} of ${d.panel.length}). Settling executes the ruling through the escrow.` : "No majority is revealed yet; the court will refuse the settle until one is."));
+  }
+  if (w.canReplace) blocks.push(`<div>
+    <p class="font-semibold text-sm">Replace the jury</p>
+    <p class="text-sm text-black/60">The reveal window passed without a ruling. A fresh panel is drawn 2 epochs from now.</p>
+    <button id="replaceBtn" class="btn btn-primary btn-sm mt-2">Replace the jury</button>
+  </div>`);
+  if (w.canClose) blocks.push(actionButton("closeBtn", "Close with no ruling", "The reveal window passed and no majority can be reached. Closing returns the principal to the payer and ends the dispute."));
+  if (aw && aw.canSettle) {
+    const majority = majorityOutcome(d.appealReveals, APPEAL_PANEL_SIZE);
+    blocks.push(actionButton("settleAppealBtn", "Settle the appeal", majority.vote !== null ? `Appeal majority revealed: ${esc(outcomeLabel(majority.vote).toLowerCase())} (${majority.count} of ${d.appealPanel.length}).` : "No appeal majority is revealed yet."));
+  }
+  if (aw && aw.canReplace) blocks.push(actionButton("replaceAppealBtn", "Replace the appeal jury", "The appeal reveal window passed without a ruling. A fresh appeal panel is drawn 2 epochs from now."));
+
+  // Party: open an appeal.
+  if (wallet && (isPayer || isPayee) && d.drawn && !d.settled && !d.closedNoRuling && !d.appealed && d.reveals.length > 0) {
+    const majority = majorityOutcome(d.reveals, PANEL_SIZE);
+    if (majority.vote !== null) {
+      blocks.push(`<div>
+        <p class="font-semibold text-sm">Open an appeal</p>
+        <p class="text-sm text-black/60">The first round ruled ${esc(outcomeLabel(majority.vote).toLowerCase())}. An appeal costs ${fmt(APPEAL_FEE)} µTari and draws a fresh panel of ${APPEAL_PANEL_SIZE}. The fee is paid from your wallet balance.</p>
+        <button id="appealBtn" class="btn btn-primary btn-sm mt-2">Open appeal · ${fmt(APPEAL_FEE)} µTari</button>
+      </div>`);
     }
-  });
-  document.getElementById("flipDrawByte").addEventListener("click", () => {
-    const hash = drawHashInput.value.trim();
-    const first = hash[0] === "0" ? "1" : "0";
-    drawHashInput.value = first + hash.slice(1);
-    document.getElementById("recomputePanel").click();
-  });
+  }
 
-  const tamperText = document.getElementById("tamperText");
-  const tamperResult = document.getElementById("tamperResult");
-  const storedHash = d.evidence[0].sha256;
-  const checkTamper = () => {
-    const computed = sha256Hex(tamperText.value);
-    if (computed === storedHash) {
-      tamperResult.classList.add("pass");
-      tamperResult.classList.remove("fail");
-      tamperResult.innerHTML = `<b>Hash matches.</b> The bytes are exactly what was posted.`;
+  // Juror: claim the fee.
+  if (wallet && myClaim && !myClaim.claimed && d.settled) {
+    blocks.push(actionButton("claimBtn", `Claim your ${fmt(myClaim.amount)} µTari fee`, "The dispute settled and your fee is waiting. It is paid into your wallet account."));
+  }
+
+  // Party: evidence.
+  if (wallet && (isPayer || isPayee) && !d.settled && !d.closedNoRuling) {
+    const items = isPayer ? d.payerEvidence : d.payeeEvidence;
+    const freeIndex = items.findIndex((item) => item === null);
+    if (freeIndex >= 0) {
+      blocks.push(`<div>
+        <p class="font-semibold text-sm">Post evidence (as the ${isPayer ? "payer" : "payee"})</p>
+        <p class="text-sm text-black/60">Your text is hashed and stored as a readable item, so anyone can decode it and check the hash. Slot ${freeIndex} of ${EVIDENCE_LIMIT}.</p>
+        <textarea id="evidenceText" class="textarea textarea-bordered w-full mt-2" rows="4" maxlength="2000" placeholder="Write the evidence, up to 2000 characters."></textarea>
+        <button id="evidenceBtn" class="btn btn-primary btn-sm mt-2">Post evidence</button>
+      </div>`);
     } else {
-      tamperResult.classList.add("fail");
-      tamperResult.classList.remove("pass");
-      tamperResult.innerHTML = `<b>Hash fails.</b> Computed ${computed.slice(0, 16)}..., stored ${storedHash.slice(0, 16)}.... One changed byte breaks the check.`;
+      blocks.push(`<p class="text-sm text-black/60">You have used all ${EVIDENCE_LIMIT} evidence slots.</p>`);
     }
-  };
-  tamperText.addEventListener("input", checkTamper);
-  document.getElementById("restoreEvidence").addEventListener("click", () => {
-    tamperText.value = d.evidence[0].text;
-    checkTamper();
-  });
-  checkTamper();
+  }
 
-  const callerResult = document.getElementById("callerResult");
-  const showCaller = (caller) => {
-    const check = callerRuleCheck(caller, COURT_COMPONENT);
-    callerResult.classList.toggle("pass", check.allowed);
-    callerResult.classList.toggle("fail", !check.allowed);
-    callerResult.innerHTML = check.allowed
-      ? `<b>Call accepted.</b> ${esc(check.reason)}`
-      : `<b>Call refused.</b> ${esc(check.reason)}`;
-  };
-  document.getElementById("callAsCourt").addEventListener("click", () => showCaller(COURT_COMPONENT));
-  document.getElementById("callAsStranger").addEventListener("click", () => showCaller("sample-component-stranger"));
-}
+  // Escrow: mark delivered / approve.
+  if (wallet && isPayee && escrow.kind === "payment" && !escrow.delivered && !escrow.frozen && !escrow.released) {
+    blocks.push(actionButton("deliveredBtn", "Mark the work delivered", "You are the payee. Marking the work delivered lets the payer release the escrow, or lets a dispute be opened if the payer disagrees."));
+  }
+  if (wallet && isPayer && escrow.kind === "payment" && escrow.delivered && !escrow.released && !escrow.frozen) {
+    blocks.push(actionButton("approveBtn", "Release the escrow to the payee", "The work is marked delivered. Releasing pays the payee the full principal, no court needed."));
+  }
+  if (wallet && isPayee && escrow.kind === "milestone" && !escrow.frozen) {
+    const pending = escrow.milestones.map((m, i) => ({ m, i })).filter(({ m }) => !m.delivered && !m.released);
+    if (pending.length > 0) {
+      blocks.push(`<div>
+        <p class="font-semibold text-sm">Mark a milestone delivered</p>
+        <select id="milestoneSel" class="select select-bordered select-sm mt-2">${pending.map(({ m, i }) => `<option value="${i}">Milestone #${i} · ${fmt(m.amount)} µTari</option>`).join("")}</select>
+        <button id="milestoneDeliveredBtn" class="btn btn-primary btn-sm mt-2 ml-2">Mark delivered</button>
+      </div>`);
+    }
+  }
+  if (wallet && isPayer && escrow.kind === "milestone" && !escrow.frozen) {
+    const ready = escrow.milestones.map((m, i) => ({ m, i })).filter(({ m }) => m.delivered && !m.released);
+    if (ready.length > 0) {
+      blocks.push(`<div>
+        <p class="font-semibold text-sm">Release a delivered milestone</p>
+        <select id="milestoneApproveSel" class="select select-bordered select-sm mt-2">${ready.map(({ m, i }) => `<option value="${i}">Milestone #${i} · ${fmt(m.amount)} µTari</option>`).join("")}</select>
+        <button id="milestoneApproveBtn" class="btn btn-primary btn-sm mt-2 ml-2">Release milestone</button>
+      </div>`);
+    }
+  }
 
-// ----- open a dispute, guided four-step form -----
+  if (blocks.length === 0) {
+    list.innerHTML = `<p class="text-sm text-black/60">No action is available right now. ${w.nextWindow ? `Next: ${esc(w.nextWindow.action)} at epoch ${fmt(w.nextWindow.epoch)}.` : "The dispute is settled or closed."}</p>`;
+  } else {
+    list.innerHTML = blocks.join("");
+  }
 
-const draft = {
-  step: 1,
-  escrowType: "Milestone escrow",
-  principal: 500000,
-  milestone1: 200000,
-  milestone2: 300000,
-  payerName: "",
-  payeeName: "",
-  payerKey: "",
-  payeeKey: "",
-  evidenceSide: "payer",
-  evidence: [],
-};
-
-function renderOpen() {
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Open a dispute.</h2>
-          <p class="sec-note">Four steps. This form builds a local draft in your browser. Submitting a dispute on chain needs the live path, which is not wired yet, so nothing here moves money.</p>
-        </div>
-        <div class="rui-steps" id="openSteps"></div>
-        <div class="rui-card" id="openBody"></div>
-      </div>
-    </section>`;
-  window.scrollTo(0, 0);
-  renderOpenStep();
-}
-
-function openStepsHtml() {
-  const labels = ["1. Deal", "2. Parties", "3. Evidence", "4. Review"];
-  return labels.map((label, i) => {
-    const n = i + 1;
-    const cls = n === draft.step ? "active" : n < draft.step ? "done" : "";
-    return `<div class="rui-step ${cls}">${esc(label)}</div>`;
-  }).join("");
-}
-
-function renderOpenStep() {
-  document.getElementById("openSteps").innerHTML = openStepsHtml();
-  const body = document.getElementById("openBody");
-  if (draft.step === 1) {
-    body.innerHTML = `
-      <h3>The deal</h3>
-      <p class="sec-note">What kind of escrow holds the money, and how much is in it.</p>
-      <div class="rui-field"><label for="fEscrowType">Escrow type</label>
-        <select class="rui-select" id="fEscrowType">
-          <option ${draft.escrowType === "Milestone escrow" ? "selected" : ""}>Milestone escrow</option>
-          <option ${draft.escrowType === "Payment escrow" ? "selected" : ""}>Payment escrow</option>
-        </select></div>
-      <div class="rui-field mt-16"><label for="fPrincipal">Principal, micro-Tari</label>
-        <input class="rui-input" id="fPrincipal" type="number" min="1" value="${draft.principal}"></div>
-      <div id="milestoneFields" class="${draft.escrowType === "Milestone escrow" ? "" : "hidden"}">
-        <div class="rui-field mt-16"><label for="fM1">Milestone 1 amount, micro-Tari</label>
-          <input class="rui-input" id="fM1" type="number" min="1" value="${draft.milestone1}"></div>
-        <div class="rui-field mt-16"><label for="fM2">Milestone 2 amount, micro-Tari</label>
-          <input class="rui-input" id="fM2" type="number" min="1" value="${draft.milestone2}"></div>
-        <p class="sec-note">Milestone amounts must add up to the principal.</p>
-      </div>
-      <div class="result-box hidden" id="stepError"></div>
-      <div class="form-actions"><span class="spacer"></span>
-        <button class="rui-btn" type="button" id="openNext">Next: parties</button></div>`;
-    document.getElementById("fEscrowType").addEventListener("change", (e) => {
-      draft.escrowType = e.target.value;
-      renderOpenStep();
-    });
-    document.getElementById("openNext").addEventListener("click", () => {
-      draft.principal = Number(document.getElementById("fPrincipal").value);
-      const error = document.getElementById("stepError");
-      if (!draft.principal || draft.principal <= 0) {
-        error.classList.remove("hidden");
-        error.classList.add("fail");
-        error.textContent = "The principal must be a positive amount.";
-        return;
-      }
-      if (draft.escrowType === "Milestone escrow") {
-        draft.milestone1 = Number(document.getElementById("fM1").value);
-        draft.milestone2 = Number(document.getElementById("fM2").value);
-        if (draft.milestone1 + draft.milestone2 !== draft.principal) {
-          error.classList.remove("hidden");
-          error.classList.add("fail");
-          error.textContent = "Milestone amounts must add up to the principal.";
+  // Verify the panel from the live draw hash.
+  const verifyBtn = document.getElementById("verifyPanelBtn");
+  if (verifyBtn) {
+    verifyBtn.addEventListener("click", () => {
+      const resultEl = document.getElementById("verifyPanelResult");
+      try {
+        if (!d.drawn || !d.drawHash || d.drawHash === "00".repeat(32)) {
+          resultEl.textContent = "No draw hash yet; the panel has not been drawn.";
           return;
         }
+        const indices = derivePanel(d.eligiblePool, d.drawHash, d.id, d.round, DRAW_DOMAIN_FIRST, PANEL_SIZE);
+        const recomputed = indices.map((i) => d.eligiblePool[i]);
+        const matches = recomputed.length === d.panel.length && recomputed.every((key, i) => key === d.panel[i]);
+        resultEl.textContent = matches
+          ? `Verified: the panel on chain matches the draw hash ${shortHex(d.drawHash)} and the eligible pool of ${d.eligiblePool.length} jurors.`
+          : "Mismatch: the panel on chain does not match the draw hash and the eligible pool. Report this.";
+      } catch (error) {
+        resultEl.textContent = `Could not verify the panel: ${error.message}`;
       }
-      draft.step = 2;
-      renderOpenStep();
     });
   }
-  if (draft.step === 2) {
-    body.innerHTML = `
-      <h3>The parties</h3>
-      <p class="sec-note">Who paid, and who was meant to be paid. Keys are optional here; a blank key becomes a sample key in the draft.</p>
-      <div class="rui-field"><label for="fPayerName">Payer name</label>
-        <input class="rui-input" id="fPayerName" value="${esc(draft.payerName)}" placeholder="Ada, client"></div>
-      <div class="rui-field mt-16"><label for="fPayeeName">Payee name</label>
-        <input class="rui-input" id="fPayeeName" value="${esc(draft.payeeName)}" placeholder="Bola, freelancer"></div>
-      <div class="rui-field mt-16"><label for="fPayerKey">Payer public key <span class="hint">(optional)</span></label>
-        <input class="rui-input mono" id="fPayerKey" value="${esc(draft.payerKey)}" spellcheck="false"></div>
-      <div class="rui-field mt-16"><label for="fPayeeKey">Payee public key <span class="hint">(optional)</span></label>
-        <input class="rui-input mono" id="fPayeeKey" value="${esc(draft.payeeKey)}" spellcheck="false"></div>
-      <div class="result-box hidden" id="stepError"></div>
-      <div class="form-actions">
-        <button class="rui-btn rui-btn-ghost" type="button" id="openBack">Back</button><span class="spacer"></span>
-        <button class="rui-btn" type="button" id="openNext">Next: evidence</button></div>`;
-    document.getElementById("openBack").addEventListener("click", () => { draft.step = 1; renderOpenStep(); });
-    document.getElementById("openNext").addEventListener("click", () => {
-      draft.payerName = document.getElementById("fPayerName").value.trim();
-      draft.payeeName = document.getElementById("fPayeeName").value.trim();
-      draft.payerKey = document.getElementById("fPayerKey").value.trim();
-      draft.payeeKey = document.getElementById("fPayeeKey").value.trim();
-      const error = document.getElementById("stepError");
-      if (!draft.payerName || !draft.payeeName) {
-        error.classList.remove("hidden");
-        error.classList.add("fail");
-        error.textContent = "Both party names are needed.";
+
+  // Bind the action buttons.
+  bind("connectFromDispute", async () => {
+    await connect();
+    rerender();
+  });
+  bind("drawBtn", async () => {
+    const { declined } = await runTx(instructionsOp(drawJuryInstructions(d.id)), statusEl, "Draw jury");
+    if (!declined) rerender();
+  });
+  bind("rescheduleBtn", async () => {
+    const { declined } = await runTx(instructionsOp(rescheduleDrawInstructions(d.id)), statusEl, "Reschedule draw");
+    if (!declined) rerender();
+  });
+  bind("drawAppealBtn", async () => {
+    const { declined } = await runTx(instructionsOp(drawAppealJuryInstructions(d.id)), statusEl, "Draw appeal jury");
+    if (!declined) rerender();
+  });
+  bind("rescheduleAppealBtn", async () => {
+    const { declined } = await runTx(instructionsOp(rescheduleAppealDrawInstructions(d.id)), statusEl, "Reschedule appeal draw");
+    if (!declined) rerender();
+  });
+  bind("commitBtn", async () => {
+    const choice = document.querySelector('input[name="voteChoice"]:checked');
+    const vote = choice ? Number(choice.value) : VOTE_REFUND;
+    const salt = randomSaltHex();
+    const commitment = voteCommitment(vote, salt, d.id, wallet.ownerKey);
+    saveVoteSalt(d.id, wallet.ownerKey, vote, salt);
+    const { declined } = await runTx(instructionsOp(commitVoteInstructions(d.id, commitment)), statusEl, "Commit vote");
+    if (!declined) rerender();
+  });
+  bind("revealBtn", async () => {
+    const stored = loadVoteSalt(d.id, wallet.ownerKey);
+    if (!stored) return;
+    const { declined } = await runTx(instructionsOp(revealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal vote");
+    if (!declined) {
+      clearVoteSalt(d.id, wallet.ownerKey);
+      rerender();
+    }
+  });
+  bind("revealManualBtn", async () => {
+    const vote = Number(document.getElementById("revealVoteSel").value);
+    const salt = document.getElementById("revealSaltInput").value.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(salt)) {
+      statusEl.classList.remove("hidden");
+      statusEl.innerHTML = "The salt must be 64 hex characters.";
+      return;
+    }
+    const { declined } = await runTx(instructionsOp(revealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal vote");
+    if (!declined) rerender();
+  });
+  bind("commitAppealBtn", async () => {
+    const choice = document.querySelector('input[name="appealVoteChoice"]:checked');
+    const vote = choice ? Number(choice.value) : VOTE_REFUND;
+    const salt = randomSaltHex();
+    const commitment = voteCommitment(vote, salt, d.id, wallet.ownerKey);
+    saveVoteSalt(`appeal-${d.id}`, wallet.ownerKey, vote, salt);
+    const { declined } = await runTx(instructionsOp(commitAppealVoteInstructions(d.id, commitment)), statusEl, "Commit appeal vote");
+    if (!declined) rerender();
+  });
+  bind("revealAppealBtn", async () => {
+    const stored = loadVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
+    if (!stored) return;
+    const { declined } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, stored.vote, stored.salt)), statusEl, "Reveal appeal vote");
+    if (!declined) {
+      clearVoteSalt(`appeal-${d.id}`, wallet.ownerKey);
+      rerender();
+    }
+  });
+  bind("revealAppealManualBtn", async () => {
+    const vote = Number(document.getElementById("revealAppealVoteSel").value);
+    const salt = document.getElementById("revealAppealSaltInput").value.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(salt)) {
+      statusEl.classList.remove("hidden");
+      statusEl.innerHTML = "The salt must be 64 hex characters.";
+      return;
+    }
+    const { declined } = await runTx(instructionsOp(revealAppealVoteInstructions(d.id, vote, salt)), statusEl, "Reveal appeal vote");
+    if (!declined) rerender();
+  });
+  bind("settleBtn", async () => {
+    const { declined } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle");
+    if (!declined) rerender();
+  });
+  bind("settleAppealBtn", async () => {
+    const { declined } = await runTx(instructionsOp(settleInstructions(d.id)), statusEl, "Settle appeal");
+    if (!declined) rerender();
+  });
+  bind("replaceBtn", async () => {
+    const { declined } = await runTx(instructionsOp(replaceJuryInstructions(d.id, 2)), statusEl, "Replace jury");
+    if (!declined) rerender();
+  });
+  bind("replaceAppealBtn", async () => {
+    const { declined } = await runTx(instructionsOp(replaceAppealJuryInstructions(d.id, 2)), statusEl, "Replace appeal jury");
+    if (!declined) rerender();
+  });
+  bind("closeBtn", async () => {
+    const { declined } = await runTx(instructionsOp(closeNoRulingInstructions(d.id)), statusEl, "Close with no ruling");
+    if (!declined) rerender();
+  });
+  bind("appealBtn", async () => {
+    const operation = bucketOperation("open_appeal", { amount: APPEAL_FEE, disputeId: d.id, drawDelay: 2 });
+    const { declined } = await runTx(operation, statusEl, "Open appeal");
+    if (!declined) rerender();
+  });
+  bind("claimBtn", async () => {
+    const { declined } = await runTx(instructionsOp(claimFeeInstructions(d.id, wallet.account)), statusEl, "Claim fee");
+    if (!declined) rerender();
+  });
+  bind("evidenceBtn", async () => {
+    const text = document.getElementById("evidenceText").value.trim();
+    if (!text) {
+      statusEl.classList.remove("hidden");
+      statusEl.innerHTML = "Write the evidence first.";
+      return;
+    }
+    const items = isPayer ? d.payerEvidence : d.payeeEvidence;
+    const index = items.findIndex((item) => item === null);
+    const uri = `data:text/plain;base64,${utf8ToBase64(text)}`;
+    const hash = sha256Hex(text);
+    const bytesLen = new TextEncoder().encode(text).length;
+    const { declined } = await runTx(instructionsOp(submitEvidenceInstructions(d.id, index, hash, uri, bytesLen)), statusEl, "Post evidence");
+    if (!declined) rerender();
+  });
+  bind("deliveredBtn", async () => {
+    const { declined } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow)), statusEl, "Mark delivered");
+    if (!declined) rerender();
+  });
+  bind("approveBtn", async () => {
+    const { declined } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow)), statusEl, "Release escrow");
+    if (!declined) rerender();
+  });
+  bind("milestoneDeliveredBtn", async () => {
+    const index = Number(document.getElementById("milestoneSel").value);
+    const { declined } = await runTx(instructionsOp(markDeliveredInstructions(d.escrow, index)), statusEl, "Mark milestone delivered");
+    if (!declined) rerender();
+  });
+  bind("milestoneApproveBtn", async () => {
+    const index = Number(document.getElementById("milestoneApproveSel").value);
+    const { declined } = await runTx(instructionsOp(approveEscrowInstructions(d.escrow, index)), statusEl, "Release milestone");
+    if (!declined) rerender();
+  });
+}
+
+// ----- open a dispute -----
+
+const OPEN_FLOW_KEY = "verdict:open-flow";
+
+function loadOpenFlow() {
+  try {
+    return JSON.parse(localStorage.getItem(OPEN_FLOW_KEY) || "null") || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOpenFlow(flow) {
+  try {
+    localStorage.setItem(OPEN_FLOW_KEY, JSON.stringify(flow));
+  } catch {
+    // Storage unavailable; the flow stays in memory for this page.
+  }
+}
+
+function renderOpen() {
+  const flow = loadOpenFlow();
+  page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <h1 class="text-3xl font-bold">Open a dispute</h1>
+    <p class="text-black/60 mt-1">Three live transactions, each approved in your wallet: create the escrow, fund it, then open the dispute. Live epoch ${fmt(epoch)}.</p>
+    ${liveNote(`Everything here is real. The escrow is created on mainnet, funded from your wallet, and the dispute opens on the court. Nothing is a demo.`)}
+    <div id="openStatus" class="alert alert-info shadow-sm hidden mt-4"><span></span></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Step 1 · Create the escrow</h3>
+      ${flow.escrow ? `<p class="text-sm">Escrow created: <span class="font-mono text-xs break-all">${esc(flow.escrow)}</span>${flow.createTx ? ` · transaction ${esc(shortTx(flow.createTx))}` : ""}</p>` : `
+      <div class="form-control mt-2">
+        <label class="label"><span class="label-text">Escrow type</span></label>
+        <select id="escrowTypeSel" class="select select-bordered">
+          <option value="payment">Payment escrow · one amount, pay or refund</option>
+          <option value="milestone">Milestone escrow · several amounts, released one by one</option>
+        </select>
+      </div>
+      <div class="form-control mt-2">
+        <label class="label"><span class="label-text">Payee's Tari address (otl_…)</span></label>
+        <input id="payeeInput" class="input input-bordered" placeholder="otl_1…">
+      </div>
+      <div class="form-control mt-2">
+        <label class="label"><span class="label-text" id="amountLabel">Amount in micro-Tari</span></label>
+        <input id="amountInput" class="input input-bordered" type="number" min="1" placeholder="500000">
+        <label class="label"><span class="label-text-alt" id="amountHint">One amount for a payment escrow. For milestones, comma-separated amounts, one per milestone.</span></label>
+      </div>
+      <div class="form-control mt-2">
+        <label class="label"><span class="label-text">Deadline epoch</span></label>
+        <input id="deadlineInput" class="input input-bordered" type="number" min="1" value="${epoch ? epoch + 200 : ""}" placeholder="epoch, about 20 minutes each">
+        <label class="label"><span class="label-text-alt">The escrow must be funded before this epoch, and the dispute must open before it too. 200 epochs is about three days.</span></label>
+      </div>
+      <button id="createEscrowBtn" class="btn btn-primary btn-sm mt-3">Create escrow</button>`}
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Step 2 · Fund the escrow</h3>
+      ${!flow.escrow ? `<p class="text-sm text-black/60">Create the escrow first.</p>` : flow.fundTx ? `<p class="text-sm">Funded: transaction ${esc(shortTx(flow.fundTx))}.</p>` : `
+      <p class="text-sm">Fund <b id="fundAmountLabel">${flow.amount ? fmt(flow.amount) : ""} µTari</b> into the escrow from your wallet. When your private balance covers it, the funds move privately; otherwise they move from your public balance. The fee is paid from your public balance either way.</p>
+      <button id="fundEscrowBtn" class="btn btn-primary btn-sm mt-3">Fund the escrow</button>`}
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Step 3 · Open the dispute</h3>
+      ${!flow.escrow ? `<p class="text-sm text-black/60">Create and fund the escrow first.</p>` : !flow.fundTx ? `<p class="text-sm text-black/60">Fund the escrow first.</p>` : flow.disputeId !== undefined && flow.disputeId !== null ? `
+      <p class="text-sm">Dispute #${fmt(flow.disputeId)} is open on the court.</p>
+      <div class="card-actions mt-2"><a href="#/dispute/${flow.disputeId}" class="btn btn-primary btn-sm">Go to dispute #${fmt(flow.disputeId)}</a></div>` : `
+      <div class="form-control mt-2">
+        <label class="label"><span class="label-text">Draw delay (epochs after opening)</span></label>
+        <input id="drawDelayInput" class="input input-bordered" type="number" min="1" value="2">
+        <label class="label"><span class="label-text-alt">The jury is drawn this many epochs after the dispute opens. 2 is the usual choice.</span></label>
+      </div>
+      <button id="openDisputeBtn" class="btn btn-primary btn-sm mt-3">Open the dispute</button>`}
+    </div></div>
+    <div class="mt-4 flex gap-2">
+      <a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a>
+      ${flow.escrow || flow.disputeId !== undefined ? `<button id="openStartOverBtn" class="btn btn-ghost btn-sm">Start over</button>` : ""}
+    </div>
+  </section>`;
+  wireOpen();
+}
+
+function wireOpen() {
+  const statusEl = document.getElementById("openStatus");
+  const flow = loadOpenFlow();
+  const typeSel = document.getElementById("escrowTypeSel");
+  if (typeSel) {
+    typeSel.addEventListener("change", () => {
+      const label = document.getElementById("amountLabel");
+      const hint = document.getElementById("amountHint");
+      if (typeSel.value === "milestone") {
+        if (label) label.textContent = "Milestone amounts in micro-Tari";
+        if (hint) hint.textContent = "Comma-separated amounts, one per milestone, for example 200000, 300000.";
+      } else {
+        if (label) label.textContent = "Amount in micro-Tari";
+        if (hint) hint.textContent = "One amount for a payment escrow. For milestones, comma-separated amounts, one per milestone.";
+      }
+    });
+  }
+  const createBtn = document.getElementById("createEscrowBtn");
+  if (createBtn) {
+    createBtn.addEventListener("click", async () => {
+      if (!wallet) {
+        const ok = await connect();
+        if (!ok) return;
+      }
+      const payeeAddr = document.getElementById("payeeInput").value.trim();
+      let payeeKey;
+      try {
+        payeeKey = ownerKeyOf(payeeAddr);
+      } catch {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = "That is not a valid Tari address. Paste the payee's otl_ address from their wallet.";
         return;
       }
-      draft.step = 3;
-      renderOpenStep();
-    });
-  }
-  if (draft.step === 3) {
-    const items = draft.evidence.map((item, i) => `<div class="rui-check">
-        <span class="mark">&#10003;</span>
-        <div class="body">
-          <div class="t">${esc(item.side)} evidence #${item.index}</div>
-          <div class="d">${esc(item.text)}</div>
-          <div class="mono">SHA-256 ${esc(item.sha256)}</div>
-        </div>
-        <button class="rui-btn rui-btn-sm rui-btn-ghost" type="button" data-remove-evidence="${i}">Remove</button>
-      </div>`).join("");
-    const sideCount = draft.evidence.filter((item) => item.side === draft.evidenceSide).length;
-    body.innerHTML = `
-      <h3>Evidence</h3>
-      <p class="sec-note">Up to ${EVIDENCE_LIMIT} items per side. Each item is hashed in your browser the moment you add it, and the hash is what the court records.</p>
-      <div class="rui-field"><label for="fEvidenceSide">Side</label>
-        <select class="rui-select" id="fEvidenceSide">
-          <option value="payer" ${draft.evidenceSide === "payer" ? "selected" : ""}>Payer</option>
-          <option value="payee" ${draft.evidenceSide === "payee" ? "selected" : ""}>Payee</option>
-        </select></div>
-      <div class="rui-field mt-16"><label for="fEvidenceText">Evidence text</label>
-        <textarea class="rui-textarea" id="fEvidenceText" rows="3" placeholder="Paste the delivery note, message, or receipt text."></textarea></div>
-      <div class="form-actions">
-        <button class="rui-btn" type="button" id="addEvidence" ${sideCount >= EVIDENCE_LIMIT ? "disabled" : ""}>Add evidence item</button>
-        <span class="sec-note">${sideCount} of ${EVIDENCE_LIMIT} items for the ${esc(draft.evidenceSide)} side.</span>
-      </div>
-      <div class="mt-24">${items || `<p class="sec-note">No evidence added yet. Evidence is optional in the draft, and the court records at most ${EVIDENCE_LIMIT} items per side.</p>`}</div>
-      <div class="form-actions">
-        <button class="rui-btn rui-btn-ghost" type="button" id="openBack">Back</button><span class="spacer"></span>
-        <button class="rui-btn" type="button" id="openNext">Next: review</button></div>`;
-    document.getElementById("fEvidenceSide").addEventListener("change", (e) => {
-      draft.evidenceSide = e.target.value;
-      renderOpenStep();
-    });
-    document.getElementById("addEvidence").addEventListener("click", () => {
-      const text = document.getElementById("fEvidenceText").value;
-      if (!text.trim()) return;
-      const index = draft.evidence.filter((item) => item.side === draft.evidenceSide).length;
-      draft.evidence.push({
-        side: draft.evidenceSide,
-        index,
-        text,
-        bytes_len: new TextEncoder().encode(text).length,
-        sha256: sha256Hex(text),
-      });
-      renderOpenStep();
-    });
-    body.querySelectorAll("[data-remove-evidence]").forEach((button) => {
-      button.addEventListener("click", () => {
-        draft.evidence.splice(Number(button.dataset.removeEvidence), 1);
-        for (const side of ["payer", "payee"]) {
-          draft.evidence
-            .filter((item) => item.side === side)
-            .forEach((item, i) => { item.index = i; });
-        }
-        renderOpenStep();
-      });
-    });
-    document.getElementById("openBack").addEventListener("click", () => { draft.step = 2; renderOpenStep(); });
-    document.getElementById("openNext").addEventListener("click", () => { draft.step = 4; renderOpenStep(); });
-  }
-  if (draft.step === 4) {
-    const milestones = draft.escrowType === "Milestone escrow"
-      ? `${fmt(draft.milestone1)} + ${fmt(draft.milestone2)}`
-      : `${fmt(draft.principal)} (single payment)`;
-    const evidenceRows = draft.evidence.map((item) => `<tr>
-        <td>${esc(item.side)} #${item.index}</td>
-        <td>${esc(item.text.slice(0, 60))}${item.text.length > 60 ? "..." : ""}</td>
-        <td class="mono">${shortHex(item.sha256)}</td>
-      </tr>`).join("") || `<tr><td colspan="3">No evidence added.</td></tr>`;
-    const draftJson = JSON.stringify({
-      escrowType: draft.escrowType,
-      principal: draft.principal,
-      payer: draft.payerName,
-      payee: draft.payeeName,
-      evidence: draft.evidence,
-    }, null, 2);
-    body.innerHTML = `
-      <h3>Review the draft</h3>
-      <p class="sec-note">Check everything before saving. This draft lives in your browser session only.</p>
-      <div class="table-scroll"><table class="rui-table mt-16"><tbody>
-        <tr><td><b>Escrow</b></td><td>${esc(draft.escrowType)}</td></tr>
-        <tr><td><b>Principal</b></td><td>${fmt(draft.principal)} &micro;T</td></tr>
-        <tr><td><b>Milestones</b></td><td>${milestones} &micro;T</td></tr>
-        <tr><td><b>Payer</b></td><td>${esc(draft.payerName)}</td></tr>
-        <tr><td><b>Payee</b></td><td>${esc(draft.payeeName)}</td></tr>
-      </tbody></table></div>
-      <h3 class="mt-24">Evidence, ${draft.evidence.length} item(s)</h3>
-      <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Item</th><th>Text</th><th>SHA-256</th></tr></thead><tbody>${evidenceRows}</tbody></table></div>
-      <div class="result-box hidden" id="draftSaved"></div>
-      <div class="form-actions">
-        <button class="rui-btn rui-btn-ghost" type="button" id="openBack">Back</button><span class="spacer"></span>
-        <button class="rui-btn" type="button" id="saveDraft">Save draft</button>
-        <button class="rui-btn rui-btn-ghost" type="button" id="copyDraft">Copy draft</button>
-      </div>
-      <p class="sec-note" style="margin-top: 16px;">Saving keeps the draft in this browser session only. Opening a real dispute on chain needs the live path via Sapient, which is not wired yet. When it is, this same draft shape is what gets submitted.</p>
-      <textarea class="rui-textarea hidden" id="draftJson" readonly rows="8">${esc(draftJson)}</textarea>`;
-    document.getElementById("openBack").addEventListener("click", () => { draft.step = 3; renderOpenStep(); });
-    document.getElementById("saveDraft").addEventListener("click", () => {
-      const box = document.getElementById("draftSaved");
-      box.classList.remove("hidden");
-      box.classList.add("pass");
-      box.innerHTML = `<b>Draft saved in this browser session.</b> It is not on chain, and it moves no money.`;
-      document.getElementById("draftJson").classList.remove("hidden");
-    });
-    document.getElementById("copyDraft").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(draftJson);
-        const box = document.getElementById("draftSaved");
-        box.classList.remove("hidden");
-        box.classList.add("pass");
-        box.textContent = "Draft copied to the clipboard.";
-      } catch {
-        document.getElementById("draftJson").classList.remove("hidden");
-        document.getElementById("draftJson").select();
+      if (payeeKey === wallet.ownerKey) {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = "The payee cannot be you. The escrow needs a different payee.";
+        return;
       }
+      const type = document.getElementById("escrowTypeSel").value;
+      const deadline = Number(document.getElementById("deadlineInput").value);
+      if (!Number.isSafeInteger(deadline) || deadline <= (epoch ?? 0)) {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = `The deadline epoch must be after the current epoch (${fmt(epoch)}).`;
+        return;
+      }
+      let amount = null;
+      let milestones = null;
+      const amountRaw = document.getElementById("amountInput").value.trim();
+      if (type === "payment") {
+        amount = Number(amountRaw);
+        if (!Number.isSafeInteger(amount) || amount <= 0) {
+          statusEl.classList.remove("hidden");
+          statusEl.innerHTML = "Enter an amount in micro-Tari, a whole number above 0.";
+          return;
+        }
+      } else {
+        milestones = amountRaw.split(",").map((s) => Number(s.trim())).filter((n) => Number.isSafeInteger(n) && n > 0);
+        if (milestones.length === 0) {
+          statusEl.classList.remove("hidden");
+          statusEl.innerHTML = "Enter milestone amounts in micro-Tari, comma-separated, each a whole number above 0.";
+          return;
+        }
+        amount = milestones.reduce((a, b) => a + b, 0);
+      }
+      createBtn.disabled = true;
+      try {
+        const instructions = type === "payment"
+          ? createPaymentEscrowInstructions(COURT_COMPONENT, payeeKey, amount, deadline)
+          : createMilestoneEscrowInstructions(COURT_COMPONENT, payeeKey, milestones, deadline);
+        const { transactionId, finalized, declined } = await runTx(instructionsOp(instructions), statusEl, "Create escrow");
+        if (declined) return;
+        const created = decodeExecutionResult(finalized.execution_result);
+        if (typeof created !== "string" || !created.startsWith("component_")) {
+          throw new Error(`the escrow was created (transaction ${shortTx(transactionId)}) but its component address could not be read from the result; check the transaction on the indexer`);
+        }
+        saveOpenFlow({ ...loadOpenFlow(), escrow: created, createTx: transactionId, amount, type, deadline });
+        route();
+      } finally {
+        createBtn.disabled = false;
+      }
+    });
+  }
+  const fundBtn = document.getElementById("fundEscrowBtn");
+  if (fundBtn) {
+    fundBtn.addEventListener("click", async () => {
+      if (!wallet) {
+        const ok = await connect();
+        if (!ok) return;
+      }
+      fundBtn.disabled = true;
+      try {
+        const operation = bucketOperation("fund", { amount: flow.amount, escrow: flow.escrow });
+        const { declined, transactionId } = await runTx(operation, statusEl, "Fund escrow");
+        if (declined) return;
+        saveOpenFlow({ ...loadOpenFlow(), fundTx: transactionId });
+        route();
+      } catch (error) {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = esc(error.message || error);
+      } finally {
+        fundBtn.disabled = false;
+      }
+    });
+  }
+  const openBtn = document.getElementById("openDisputeBtn");
+  if (openBtn) {
+    openBtn.addEventListener("click", async () => {
+      if (!wallet) {
+        const ok = await connect();
+        if (!ok) return;
+      }
+      const drawDelay = Number(document.getElementById("drawDelayInput").value);
+      if (!Number.isSafeInteger(drawDelay) || drawDelay < 1) {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = "The draw delay must be a whole number of epochs, 1 or more.";
+        return;
+      }
+      openBtn.disabled = true;
+      try {
+        const { transactionId, finalized, declined } = await runTx(instructionsOp(openDisputeInstructions(flow.escrow, drawDelay)), statusEl, "Open dispute");
+        if (declined) return;
+        const disputeId = decodeExecutionResult(finalized.execution_result);
+        if (typeof disputeId !== "number" && typeof disputeId !== "bigint") {
+          throw new Error(`the dispute opened (transaction ${shortTx(transactionId)}) but its id could not be read from the result; check the court on the disputes page`);
+        }
+        saveOpenFlow({ ...loadOpenFlow(), disputeId: Number(disputeId), disputeTx: transactionId });
+        route();
+      } finally {
+        openBtn.disabled = false;
+      }
+    });
+  }
+  const startOverBtn = document.getElementById("openStartOverBtn");
+  if (startOverBtn) {
+    startOverBtn.addEventListener("click", () => {
+      saveOpenFlow({});
+      route();
     });
   }
 }
@@ -715,388 +1234,110 @@ function renderOpenStep() {
 // ----- become a juror -----
 
 function renderJuror() {
-  const rows = SAMPLE.jurors.map((j) => `<tr>
-      <td>${esc(j.label)}</td>
-      <td class="mono">${shortHex(j.key)}</td>
-      <td>${fmt(j.bond)} &micro;T</td>
-    </tr>`).join("");
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Become a juror.</h2>
-          <p class="sec-note">Three bonded strangers rule each dispute. The bond is what makes the ruling worth trusting.</p>
-        </div>
-        <div class="cols-3">
-          <div class="plain-card"><span class="num">BOND</span><h3>${fmt(BOND_FLOOR)} &micro;T floor</h3><p>At least twice the largest juror fee times the panel size. One slot per address.</p></div>
-          <div class="plain-card"><span class="num">FEE</span><h3>${fmt(JUROR_FEE)} &micro;T per dispute</h3><p>Paid to each juror who rules, from the disputed principal, jurors first.</p></div>
-          <div class="plain-card"><span class="num">PANEL</span><h3>${PANEL_SIZE} jurors per ruling</h3><p>Drawn from a future epoch hash. Seven on appeal, funded by the appellant.</p></div>
-        </div>
-        <div class="rui-card mt-24">
-          <h3>How it works</h3>
-          <div class="card-steps mt-16">
-            <div class="step-card"><div class="num">1</div><h3>Register and post bond</h3><p>One slot per address, bond at or above the floor, held in the court vault.</p></div>
-            <div class="step-card"><div class="num">2</div><h3>Get drawn</h3><p>Only drawn jurors can vote, and only once per dispute.</p></div>
-            <div class="step-card"><div class="num">3</div><h3>Commit, then reveal</h3><p>Commit a hash of your vote and salt, then reveal. A juror who never reveals is replaced, and the replacement draw commits a new future epoch.</p></div>
-            <div class="step-card"><div class="num">4</div><h3>Get paid, or get slashed</h3><p>Majority jurors are paid their fee, and slashed bonds top them up. A juror who votes against the majority forfeits bond.</p></div>
-            <div class="step-card"><div class="num">5</div><h3>Refuse when you must</h3><p>Refuse to arbitrate is a valid vote. Evidence is public, so read it before you rule.</p></div>
-            <div class="step-card"><div class="num">6</div><h3>Stay honest</h3><p>Two of three jurors can collude, and the draw, the bond, commit-reveal, and the appeal are the mitigations, not a guarantee.</p></div>
-          </div>
-        </div>
-        <div class="rui-card mt-24">
-          <h3>Demo pool, seeded with known testers and disclosed</h3>
-          <p class="sec-note">The demo pool is small and seeded on purpose, and its size is disclosed here rather than hidden. These are sample testers, not real people, and their keys are sample keys.</p>
-          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Tester</th><th>Key</th><th>Bond</th></tr></thead><tbody>${rows}</tbody></table></div>
-        </div>
-        <div class="form-actions">
-          <button class="rui-btn" type="button" id="registerJuror">Register as a juror</button>
-        </div>
-        <div class="result-box hidden" id="jurorNote"></div>
-      </div>
+  if (liveError || !court) {
+    page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+      <h1 class="text-3xl font-bold">Become a juror</h1>
+      ${errorNote(`Live data unavailable right now: ${esc(liveError || "the court has no jurors yet")}. The court is on Tari mainnet; this page could not reach the indexer, so nothing is shown rather than stale values.`)}
     </section>`;
-  window.scrollTo(0, 0);
-  document.getElementById("registerJuror").addEventListener("click", () => {
-    const box = document.getElementById("jurorNote");
-    box.classList.remove("hidden");
-    box.innerHTML = `<b>Registration happens on chain.</b> The live path is not wired yet, so this page cannot register you today. The bond floor is ${fmt(BOND_FLOOR)} micro-Tari, one slot per address, and the fee is ${fmt(JUROR_FEE)} micro-Tari per dispute.`;
-  });
-}
-
-// ----- simulation walkthrough -----
-
-// A fresh simulated court, seeded with the seven sample testers as the
-// juror pool. Nothing here is live: no wallet, no funds, no chain.
-function freshSimCourt() {
-  const court = new SimCourt();
-  for (const juror of SAMPLE.jurors) {
-    court.fund(juror.key, 100000);
-    court.registerJuror(juror.key, BOND_FLOOR);
-  }
-  court.fund("Ada, client", 1000000);
-  court.fund("Bola, freelancer", 0);
-  court.createEscrow("sim-escrow", "Ada, client", "Bola, freelancer", 500000);
-  return court;
-}
-
-function simSalt(i) {
-  return sha256Hex(`walkthrough-salt-${i}`);
-}
-
-function simJurorLabel(court, key) {
-  const juror = SAMPLE.jurors.find((j) => j.key === key);
-  return juror ? juror.label : shortHex(key);
-}
-
-function renderSimState(court, disputeId) {
-  const box = document.getElementById("simState");
-  if (!box) return;
-  if (disputeId === null) {
-    box.innerHTML = `<p class="sec-note">No dispute yet. Run the guided walkthrough or try a rejection below.</p>`;
     return;
   }
-  const d = court.snapshot(disputeId);
-  const escrow = court.escrows.get("sim-escrow");
-  const status = d.settled
-    ? "Settled"
-    : d.closedNoRuling
-      ? "Closed, no ruling"
-      : d.appealed
-        ? "Under appeal"
-        : d.drawn
-          ? "Voting open"
-          : "Opened, waiting for the draw";
-  const panelRows = d.panel
-    .map((key, i) => {
-      const reveal = d.reveals.find((r) => r.juror === key);
-      return `<tr><td>${esc(simJurorLabel(court, key))}</td><td>${reveal ? esc(SIM_VOTE_LABELS[reveal.vote]) : "not revealed"}</td></tr>`;
-    })
-    .join("");
-  const appealRows = d.appealPanel
-    .map((key) => {
-      const reveal = d.appealReveals.find((r) => r.juror === key);
-      return `<tr><td>${esc(simJurorLabel(court, key))}</td><td>${reveal ? esc(SIM_VOTE_LABELS[reveal.vote]) : "not revealed"}</td></tr>`;
-    })
-    .join("");
-  const claimRows = d.claims
-    .map(
-      (c) =>
-        `<tr><td>${esc(simJurorLabel(court, c.juror))}</td><td>${fmt(c.amount)} &micro;T</td><td>${c.claimed ? "claimed" : "unclaimed"}</td></tr>`,
-    )
-    .join("");
-  box.innerHTML = `
-    <div class="fact-grid mt-16">
-      <div class="fact"><div class="k">Epoch</div><div class="v">${court.epoch}</div></div>
-      <div class="fact"><div class="k">Status</div><div class="v">${esc(status)}</div></div>
-      <div class="fact"><div class="k">Principal</div><div class="v">${fmt(d.principal)} &micro;T</div></div>
-      <div class="fact"><div class="k">Escrow vault</div><div class="v">${fmt(escrow.vault)} &micro;T</div></div>
-      <div class="fact"><div class="k">Outcome</div><div class="v">${d.outcome === NO_OUTCOME ? "none yet" : esc(SIM_VOTE_LABELS[d.outcome])}</div></div>
-      <div class="fact"><div class="k">Payee / payer / fees</div><div class="v">${fmt(d.payeeAmount)} / ${fmt(d.payerAmount)} / ${fmt(d.feesPaid)} &micro;T</div></div>
-      <div class="fact"><div class="k">Payer balance</div><div class="v">${fmt(court.balance("Ada, client"))} &micro;T</div></div>
-      <div class="fact"><div class="k">Payee balance</div><div class="v">${fmt(court.balance("Bola, freelancer"))} &micro;T</div></div>
-    </div>
-    <h3 class="mt-24">First-round panel</h3>
-    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${panelRows || "<tr><td colspan=\"2\">No panel drawn yet.</td></tr>"}</tbody></table></div>
-    ${d.appealed ? `<h3 class="mt-24">Appeal panel</h3>
-    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${appealRows || "<tr><td colspan=\"2\">No appeal panel drawn yet.</td></tr>"}</tbody></table></div>` : ""}
-    ${claimRows ? `<h3 class="mt-24">Fee claims</h3>
-    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table></div>` : ""}`;
-}
-
-function simLog(message, kind) {
-  const log = document.getElementById("simLog");
-  if (!log) return;
-  const item = document.createElement("div");
-  item.className = kind === "reject" ? "result-box fail" : "result-box pass";
-  item.style.marginTop = "8px";
-  item.textContent = message;
-  log.appendChild(item);
-}
-
-function runWalkthrough() {
-  const log = document.getElementById("simLog");
-  if (log) log.innerHTML = "";
-  const court = freshSimCourt();
-  window.__simCourt = court;
-  let disputeId = null;
-  const step = (n, text) => simLog(`Step ${n}: ${text}`, "ok");
-  const reject = (n, text) => simLog(`Step ${n}: refused, ${text}`, "reject");
-
-  // Step 1: seven jurors, bonded, escrow funded.
-  step(1, `Court ready: 7 sample jurors registered at the ${fmt(BOND_FLOOR)} micro-Tari bond floor, escrow funded with 500,000 micro-Tari by Ada.`);
-  // Step 2: open with delay 0 is refused, then delay 2 opens.
-  try {
-    court.openDispute("sim-escrow", 0);
-  } catch (error) {
-    reject(2, `open with delay 0, "${error.message}". The draw must commit to a future epoch.`);
-  }
-  disputeId = court.openDispute("sim-escrow", 2);
-  step(2, `Dispute #${disputeId} opened at epoch 0. The draw locks to epoch 2, a future epoch hash.`);
-  // Step 3: evidence.
-  court.submitEvidence(disputeId, "Ada, client", 0, 0, sha256Hex("walkthrough-evidence-a"), "sample://evidence/a.txt");
-  court.submitEvidence(disputeId, "Bola, freelancer", 1, 0, sha256Hex("walkthrough-evidence-b"), "sample://evidence/b.txt");
-  step(3, "Evidence posted: one item per side, hashed, immutable once posted.");
-  // Step 4: draw at epoch 2.
-  court.setEpoch(2);
-  const { panel } = court.drawJury(disputeId);
-  step(4, `Panel drawn at epoch 2 from the future epoch hash: ${panel.map((k) => simJurorLabel(court, k)).join(", ")}. Reveal deadline is epoch 4.`);
-  // Step 5: a wrong-salt reveal is refused, then the real votes land.
-  const votes = [VOTE_PAY, VOTE_PAY, VOTE_REFUND];
-  panel.forEach((juror, i) => court.commitVote(disputeId, juror, votes[i], simSalt(i)));
-  try {
-    court.revealVote(disputeId, panel[0], VOTE_PAY, simSalt(99));
-  } catch (error) {
-    reject(5, `reveal with the wrong salt, "${error.message}".`);
-  }
-  panel.forEach((juror, i) => court.revealVote(disputeId, juror, votes[i], simSalt(i)));
-  step(5, "Votes committed then revealed: pay, pay, refund. Two of three is a majority for pay.");
-  // Step 6: a replacement before the deadline is refused, then the
-  // first-round ruling is reached. The dispute is not settled yet: the
-  // payer appeals, and the template settles only once, after the appeal.
-  try {
-    court.replaceJury(disputeId, "Ada, client", 2);
-  } catch (error) {
-    reject(6, `replace before the reveal deadline, "${error.message}". Honest jurors still have time to reveal.`);
-  }
-  const first = court.firstOutcome(court.dispute(disputeId));
-  const wouldBe = settleAmounts(500000, first.vote, first.count);
-  step(6, `First-round ruling reached: pay, two to one. If it stood, the payee would get ${fmt(wouldBe.payeeAmount)} micro-Tari, with ${fmt(wouldBe.fees)} juror fees paid first. Ada appeals instead, so nothing moves yet.`);
-  // Step 7: appeal with the wrong fee is refused, then the real appeal opens.
-  try {
-    court.openAppeal(disputeId, "Ada, client", APPEAL_FEE - 1, 2);
-  } catch (error) {
-    reject(7, `appeal with the wrong fee, "${error.message}". The fee is exactly ${fmt(APPEAL_FEE)} micro-Tari.`);
-  }
-  court.openAppeal(disputeId, "Ada, client", APPEAL_FEE, 2);
-  step(7, `Appeal opened by Ada, fee ${fmt(APPEAL_FEE)} micro-Tari posted. The appeal draw locks to epoch 4.`);
-  // Step 8: draw the appeal panel of seven and rule refund four to three.
-  court.setEpoch(4);
-  const { panel: appealPanel } = court.drawAppealJury(disputeId);
-  step(8, `Appeal panel drawn at epoch 4: seven jurors, a fresh draw domain, so the panel differs from the first round even with the same hash.`);
-  const appealVotes = [VOTE_REFUND, VOTE_REFUND, VOTE_REFUND, VOTE_REFUND, VOTE_PAY, VOTE_PAY, VOTE_PAY];
-  appealPanel.forEach((juror, i) => court.commitAppealVote(disputeId, juror, appealVotes[i], simSalt(i + 20)));
-  appealPanel.forEach((juror, i) => court.revealAppealVote(disputeId, juror, appealVotes[i], simSalt(i + 20)));
-  step(8, "Appeal votes revealed: refund, refund, refund, refund, pay, pay, pay. Four of seven is a majority for refund.");
-  // Step 9: settle the appeal and claim the fees. Settle runs only once
-  // the reveal window has passed, so the epoch moves to the appeal reveal
-  // deadline first: the appeal was drawn at epoch 4, so its deadline is 6.
-  court.setEpoch(6);
-  const appealed = court.settle(disputeId);
-  step(9, `Appeal settled. The first ruling is overturned: payer gets ${fmt(appealed.payerAmount)} micro-Tari back, plus ${fmt(appealed.leftoverAppealFee)} unspent appeal fee. Payer net from the start is minus 30,000: the 10,000 first-round juror fees plus the 20,000 appeal juror fees, both taken from money she put in. Payee, payer, and fees sum to 500,000 exactly.`);
-  const snapshot = court.snapshot(disputeId);
-  const paid = [];
-  for (const claim of snapshot.claims) {
-    if (claim.amount > 0 && !claim.claimed) {
-      court.claimFee(disputeId, claim.juror);
-      paid.push(`${simJurorLabel(court, claim.juror)} ${fmt(claim.amount)}`);
-    }
-  }
-  step(9, `Fee claims paid: ${paid.join(", ")}. The escrow vault is now ${fmt(court.escrows.get("sim-escrow").vault)} micro-Tari, and every amount is conserved exactly.`);
-  renderSimState(court, disputeId);
-}
-
-function runRejection(kind) {
-  const court = freshSimCourt();
-  try {
-    if (kind === "delay") {
-      court.openDispute("sim-escrow", 0);
-    } else if (kind === "replace") {
-      const disputeId = court.openDispute("sim-escrow", 2);
-      court.setEpoch(2);
-      court.drawJury(disputeId);
-      court.replaceJury(disputeId, "Ada, client", 2);
-    } else if (kind === "quorum") {
-      const disputeId = court.openDispute("sim-escrow", 2);
-      court.setEpoch(2);
-      const { panel } = court.drawJury(disputeId);
-      court.commitVote(disputeId, panel[0], VOTE_PAY, simSalt(0));
-      court.revealVote(disputeId, panel[0], VOTE_PAY, simSalt(0));
-      court.settle(disputeId);
-    } else if (kind === "salt") {
-      const disputeId = court.openDispute("sim-escrow", 2);
-      court.setEpoch(2);
-      const { panel } = court.drawJury(disputeId);
-      court.commitVote(disputeId, panel[0], VOTE_PAY, simSalt(0));
-      court.revealVote(disputeId, panel[0], VOTE_PAY, simSalt(1));
-    } else if (kind === "fee") {
-      const disputeId = court.openDispute("sim-escrow", 2);
-      court.setEpoch(2);
-      const { panel } = court.drawJury(disputeId);
-      panel.forEach((juror, i) => court.commitVote(disputeId, juror, [VOTE_PAY, VOTE_PAY, VOTE_REFUND][i], simSalt(i)));
-      panel.forEach((juror, i) => court.revealVote(disputeId, juror, [VOTE_PAY, VOTE_PAY, VOTE_REFUND][i], simSalt(i)));
-      court.openAppeal(disputeId, "Ada, client", 1000, 2);
-    }
-    simLog(`Rejection ${kind}: the call was accepted, which should not happen.`, "reject");
-  } catch (error) {
-    simLog(`Rejection ${kind}: refused, "${error.message}".`, "reject");
-  }
-}
-
-function renderSimulate() {
-  page.innerHTML = `
-    <section class="section tight">
-      <div class="wrap">
-        <div class="sec-head">
-          <h2>Simulate a dispute.</h2>
-          <p class="sec-note"><b>Simulation, not live.</b> This page runs the full dispute lifecycle in your browser with no wallet, no funds, and no chain. The rules match the court templates exactly, and the parity suite proves it. Nothing here moves real micro-Tari, and nothing here is a transaction on chain.</p>
-        </div>
-        <div class="cols-3">
-          <div class="plain-card"><span class="num">RULES</span><h3>Same as the templates</h3><p>Future-epoch draw, commit-reveal, quorum, refuse exclusion, fees first from the principal, appeal, replacement, and the no-ruling fallback.</p></div>
-          <div class="plain-card"><span class="num">PROOF</span><h3>46 parity tests</h3><p>The simulation and the template agree on every rule and every rejection message. Run them with <span class="mono">npm run test:parity</span> from web/.</p></div>
-          <div class="plain-card"><span class="num">LIVE</span><h3>Not wired yet</h3><p>The live path via Sapient is out of scope for this build. The proof page works from published inputs and labels what is live versus sample.</p></div>
-        </div>
-        <div class="form-actions" style="margin-top: 24px;">
-          <button class="rui-btn" type="button" id="runWalkthrough">Run the guided walkthrough</button>
-          <button class="rui-btn rui-btn-ghost" type="button" id="resetSim">Reset</button>
-        </div>
-        <div class="rui-card mt-24">
-          <h3>Try a rejection</h3>
-          <p class="sec-note">Each button attempts a call the court must refuse, and shows the exact rejection message. These are deliberate rejections, not errors in the page.</p>
-          <div class="form-actions" style="margin-top: 12px;">
-            <button class="rui-btn rui-btn-sm" type="button" data-reject="delay">Open with delay 0</button>
-            <button class="rui-btn rui-btn-sm" type="button" data-reject="replace">Replace before the deadline</button>
-            <button class="rui-btn rui-btn-sm" type="button" data-reject="quorum">Settle with one vote</button>
-            <button class="rui-btn rui-btn-sm" type="button" data-reject="salt">Reveal with the wrong salt</button>
-            <button class="rui-btn rui-btn-sm" type="button" data-reject="fee">Appeal with the wrong fee</button>
-          </div>
-        </div>
-        <div id="simLog" style="margin-top: 24px;"></div>
-        <div class="rui-card mt-24">
-          <h3>Simulated state</h3>
-          <div id="simState"></div>
-        </div>
-      </div>
-    </section>`;
-  window.scrollTo(0, 0);
-  renderSimState(null, null);
-  document.getElementById("runWalkthrough").addEventListener("click", runWalkthrough);
-  document.getElementById("resetSim").addEventListener("click", () => {
-    const log = document.getElementById("simLog");
-    if (log) log.innerHTML = "";
-    window.__simCourt = null;
-    renderSimState(null, null);
+  const myJuror = wallet ? court.jurors.find((j) => j.key === wallet.ownerKey) : null;
+  page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <h1 class="text-3xl font-bold">Become a juror</h1>
+    <p class="text-black/60 mt-1">Jurors put up a bond, vote on disputes, and earn a fee on every ruling. ${court.jurors.length} juror${court.jurors.length === 1 ? " is" : "s are"} registered. Live epoch ${fmt(epoch)}.</p>
+    ${liveNote(`The bond is ${fmt(BOND_FLOOR)} µTari, the fee is ${fmt(JUROR_FEE)} µTari per ruling, and a panel is ${PANEL_SIZE} jurors. The bond sits in the court's bond vault and is returned when you stop being a juror; a juror who fails to vote loses ${fmt(5000)} µTari of it.`)}
+    <div id="jurorStatus" class="alert alert-info shadow-sm hidden mt-4"><span></span></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Your standing</h3>
+      ${!wallet ? `<p class="text-sm">Connect your Sapient wallet to see whether you are a juror.</p>
+      <div class="card-actions mt-2"><button id="jurorConnectBtn" class="btn btn-primary btn-sm">Connect wallet</button></div>`
+      : myJuror ? `<p class="text-sm">You are a juror. Your bond is ${fmt(myJuror.bond)} µTari.</p>
+      <p class="text-sm text-black/60 mt-2">When a dispute you are drawn for reaches its draw epoch, your vote is due: commit by the commit deadline, reveal at the reveal epoch.</p>`
+      : `<p class="text-sm">You are not a juror yet. Registering puts up a ${fmt(BOND_FLOOR)} µTari bond from your wallet${tariBalance ? ` (you hold ${fmt(tariBalance.confidentialAmount)} µTari privately and ${fmt(tariBalance.amount)} µTari publicly)` : ""}.</p>
+      <div class="card-actions mt-2"><button id="registerJurorBtn" class="btn btn-primary btn-sm">Register as a juror · ${fmt(BOND_FLOOR)} µTari bond</button></div>`}
+    </div></div>
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Registered jurors · ${court.jurors.length}</h3>
+      ${court.jurors.length === 0 ? `<p class="text-sm text-black/60">No jurors yet. The first juror to register starts the pool.</p>` : `<ul class="mt-2 space-y-1">${court.jurors.map((j) => `<li class="font-mono text-xs break-all">${esc(j.key)} ${wallet && j.key === wallet.ownerKey ? `<span class="badge badge-primary">you</span>` : ""} <span class="text-black/60">${fmt(j.bond)} µTari bond</span></li>`).join("")}</ul>`}
+    </div></div>
+    <p class="mt-6"><a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a></p>
+  </section>`;
+  const connectBtn = document.getElementById("jurorConnectBtn");
+  if (connectBtn) connectBtn.addEventListener("click", async () => {
+    await connect();
+    route();
   });
-  document.querySelectorAll("[data-reject]").forEach((button) => {
-    button.addEventListener("click", () => runRejection(button.dataset.reject));
-  });
+  const registerBtn = document.getElementById("registerJurorBtn");
+  if (registerBtn) {
+    registerBtn.addEventListener("click", async () => {
+      const statusEl = document.getElementById("jurorStatus");
+      registerBtn.disabled = true;
+      try {
+        const operation = bucketOperation("register_juror", { amount: BOND_FLOOR });
+        const { declined } = await runTx(operation, statusEl, "Register juror");
+        if (!declined) route();
+      } catch (error) {
+        statusEl.classList.remove("hidden");
+        statusEl.innerHTML = esc(error.message || error);
+      } finally {
+        registerBtn.disabled = false;
+      }
+    });
+  }
 }
 
 // ----- router -----
 
-function setActiveNav(route) {
-  document.querySelectorAll("[data-nav]").forEach((a) => {
-    a.classList.toggle("active", a.dataset.nav === route);
-  });
-}
-
 function route() {
   const hash = location.hash || "#/";
-  const parts = hash.replace(/^#\/?/, "").split("/");
-  const name = parts[0] || "";
-  if (name === "" ) {
-    page.innerHTML = HOME_HTML;
-    setActiveNav("home");
-    return;
-  }
-  if (name === "app") {
+  const [_, routeName, param] = hash.split("/");
+  window.scrollTo(0, 0);
+  if (routeName === "app") {
     renderApp();
-    setActiveNav("app");
     return;
   }
-  if (name === "dispute") {
-    renderDispute(Number(parts[1]));
-    setActiveNav("disputes");
+  if (routeName === "dispute" && param !== undefined) {
+    const id = Number(param);
+    if (Number.isSafeInteger(id) && id >= 0) {
+      renderDispute(id);
+      return;
+    }
+  }
+  if (routeName === "live") {
+    location.hash = "#/dispute/0";
     return;
   }
-  if (name === "live") {
-    renderLive();
-    setActiveNav("app");
-    return;
-  }
-  if (name === "open") {
+  if (routeName === "open") {
     renderOpen();
-    setActiveNav("home");
     return;
   }
-  if (name === "juror") {
+  if (routeName === "juror") {
     renderJuror();
-    setActiveNav("home");
-    return;
-  }
-  if (name === "simulate") {
-    renderSimulate();
-    setActiveNav("simulate");
     return;
   }
   page.innerHTML = HOME_HTML;
-  setActiveNav("home");
+  populateHomeLive();
 }
 
-window.addEventListener("hashchange", route);
+// ----- init -----
 
-document.querySelector(".nav-toggle").addEventListener("click", (event) => {
-  const menu = document.getElementById("navMenu");
-  const open = menu.classList.toggle("open");
-  event.currentTarget.setAttribute("aria-expanded", String(open));
-});
-document.getElementById("navMenu").addEventListener("click", (event) => {
-  if (event.target.closest("a")) {
-    document.getElementById("navMenu").classList.remove("open");
-    document.querySelector(".nav-toggle").setAttribute("aria-expanded", "false");
+async function init() {
+  const walletBtn = document.getElementById("walletBtn");
+  if (walletBtn) {
+    walletBtn.addEventListener("click", async () => {
+      if (wallet) {
+        await disconnect();
+        route();
+        return;
+      }
+      const ok = await connect();
+      if (ok) route();
+    });
   }
-});
-document.addEventListener("click", (event) => {
-  const link = event.target.closest("[data-home-section]");
-  if (!link) return;
-  event.preventDefault();
-  const section = link.dataset.homeSection;
-  const go = () => scrollToSection(section);
-  if (location.hash === "#/" || location.hash === "") {
-    go();
-  } else {
-    location.hash = "#/";
-    setTimeout(go, 50);
-  }
-  document.getElementById("navMenu").classList.remove("open");
-});
+  renderWalletButton();
+  await refreshLive();
+  route();
+  window.addEventListener("hashchange", route);
+}
 
-route();
+init();

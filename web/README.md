@@ -1,7 +1,9 @@
 # Web app
 
 Landing page and app for Verdict, the Ootle jury court. Static site, no build
-step, no wallet, no funds.
+step. Everything on the page is live: reads come from the public mainnet
+indexer, writes go through the user's own Sapient wallet. There is no
+simulation, no sample data, and no hardcoded dispute value anywhere.
 
 ## Run it
 
@@ -10,119 +12,129 @@ npm run serve   # serves web/ on http://localhost:8000
 ```
 
 Open http://localhost:8000/index.html. Pages are hash routed: `#/` home,
-`#/app` disputes, `#/dispute/0` dispute detail and proof page, `#/open`
-guided four-step dispute form, `#/juror` become a juror, `#/simulate` the
-walletless simulation walkthrough.
+`#/app` disputes, `#/dispute/0` dispute detail, `#/open` open a dispute,
+`#/juror` become a juror. `#/live` redirects to `#/dispute/0`.
+
+The home page's Dispute 0 record is populated from a live indexer read of
+the court component. If the indexer cannot be reached, the page says so
+plainly instead of showing stale values.
 
 ## What is built
 
-- Home: the one-liner, the trust story, the eight invariants in plain
-  language, the honest-limits copy, the "Why only Tari" section with one
-  sentence and a proof link per Ootle feature, How it works, and FAQ.
-- App: the disputes list, each row opening its proof page.
-- Dispute detail and proof page: draw inputs with a recompute button,
-  per-item evidence hash checks, panel, commits, reveals, ruling, and the
-  escrow's caller rule. Three live tamper checks run in the browser against
-  the published inputs: change one draw input and watch the panel change,
-  change one byte of evidence and watch the hash check fail, call
-  `execute_ruling` as a stranger and watch the caller rule refuse.
-- Open a dispute: a guided four-step form (deal, parties, evidence, review)
-  that builds a local draft in the browser and hashes each evidence item as
-  it is added.
-- Become a juror: bond floor 30,000 micro-Tari, fee 5,000 micro-Tari per
-  dispute, risks, and the demo pool seeded with known testers and disclosed.
-- Simulate a dispute (`#/simulate`): the walletless simulation engine in
-  `src/simulation.js`, running the full lifecycle in the browser with no
-  wallet, no funds, and no chain. A guided walkthrough opens a dispute,
-  draws the panel, commits and reveals, rules, appeals, and settles, with
-  deliberate rejections along the way: delay 0, replacement before the
-  reveal deadline, settle with one vote, reveal with the wrong salt, appeal
-  with the wrong fee. Labelled as a simulation on the page, never as live.
+- Home: the one-liner, the trust story, the live Dispute 0 record (ruling,
+  amounts, timeline, and the first-dispute stat, all read from the court),
+  How it works, and FAQ.
+- Disputes: every dispute on the court, read live from the indexer, each row
+  opening its detail page.
+- Dispute detail: the live escrow state, the panel with commits and reveals,
+  the evidence with per-item hash checks, the juror fee claims, the timing
+  windows (draw, commit, reveal, settle) against the live epoch, and the
+  actions the connected wallet can take right now: draw, reschedule,
+  replace, commit and reveal a vote, settle, close with no ruling, open an
+  appeal, claim a fee, post evidence, mark delivered, and release an escrow.
+  The panel can be verified in the browser: it recomputes the panel from the
+  live draw hash and the eligible pool and compares it to the panel on chain.
+- Open a dispute: three live transactions, each approved in the wallet:
+  create the escrow, fund it, open the dispute. The escrow component
+  address and the dispute id come back from the transaction result, not from
+  a form.
+- Become a juror: the live juror list, the bond floor (30,000 micro-Tari),
+  the fee (5,000 micro-Tari per ruling), and registration from the wallet.
 
-The proof page mirrors the template rules as they stand in
-`templates/verdict/src/lib.rs`: panel derivation from draw hash, dispute id,
-round, draw domain, and frozen pool; commitment hash of (vote, salt, dispute
-id, juror); `execute_ruling(dispute_id, outcome, amounts)` restricted by the
-caller-component rule plus the in-method assert plus `OwnerRule::None`. The
-shared rules live in `src/verdict.js` and are imported by both the page and
-the tests. The mirror covers the settlement matrix, the quorum rule, the
-refuse exclusion, the fee deduction before the split, the appeal rules, and
-the replacement and fallback rules. Settlement amounts are BigInt end to end
-in the simulation, so amounts above the safe integer range keep every
-micro-Tari, and `settle` and the no-ruling close take no payout accounts
-from the caller: the court derives the payer and payee accounts from the
-escrow, as the template does.
+## The live path
 
-Two points where the simulation and the template differ on purpose. The
-template freezes the escrow before the pool-size check and relies on the
-transaction rolling back; the simulation has no rollback, so it validates,
-including the panel-size check, before calling freeze. The template and
-the simulation both check the commit and reveal windows now: a commitment
-after the commit deadline and a reveal after the reveal deadline are
-refused in both rounds.
+Reads go straight from the browser to the public mainnet indexer,
+https://indexer-a.ootle.tari.com. The indexer returns component state as
+base64 CBOR; `src/state.js` decodes it (serde tuple format, structs as
+arrays in field order, enums as [variant index, ...]) and `src/app.js`
+renders it. The live epoch comes from `GET /network`.
 
-## Sample data
+Writes go through the user's Sapient wallet via the transaction-request
+trio: `tari_createTransactionRequest`, poll `tari_getTransactionRequest`
+until the user approves, then `tari_submitTransactionRequest`. The UI tracks
+each transaction to finalization on the indexer and shows the transaction
+hash. The Sapient connector scripts load from universe.tari.mw
+(`tari-connector.js` for `window.tari`, `tari-connect.js` for the
+`window.TariConnect` picker); when neither is present the page shows the
+install-Sapient prompt instead of pretending a wallet exists.
 
-Everything the app shows is sample data, labelled on every page. The three
-sample disputes, the seven sample jurors, and every hash are generated by
-`tools/generate-sample-data.mjs` from the template rules, so the proof checks
-pass on the sample inputs. Regenerate after any rule change, do not edit
-`src/sample-data.js` by hand:
+The instruction shapes are the proven ones from the mainnet run:
+`transactions.submit_instruction` with CallFunction/CallMethod, args as
+`{"Literal": "<CBOR hex>"}` or `{"Workspace": {"id": n}}`, u64 as a plain
+CBOR uint, ComponentAddress as tag 128, ResourceAddress as tag 131, a raw
+32-byte value as a byte string. Every component referenced is listed in the
+transaction inputs. `src/cbor.js` encodes the args, `src/live.js` builds the
+instructions.
 
-```sh
-npm run sample
-```
+Bucket-taking calls (register_juror, fund, open_appeal) take the private
+path when the wallet's private balance covers the amount
+(`withdrawStealthAndExecute`, the bucket revealed on workspace id 1) and the
+revealed path when the public balance does (account `withdraw`, then
+`PutLastInstructionOutputOnWorkspace` key 0, then the target call with a
+workspace 0 arg). The path is chosen from the live balances; when neither
+covers the amount the page says so with the actual balances. The fee always
+comes from the revealed balance.
 
-No key is a real person, no hash is on chain, and no amount moved.
+Vote salts are generated in the browser with `crypto.getRandomValues` at
+commit time, kept in localStorage with the vote, and used at reveal time.
+They are never shown as a secret to copy by hand. The commitment is
+SHA-256(vote as little-endian u64, salt, dispute id as little-endian u64,
+juror key), exactly as the template builds it.
+
+Timing windows are read from the live epoch: draw only at epoch D, commit
+valid up to D+1, reveal only at D+2, settle, replace, and close valid from
+D+3. The dispute page shows the live epoch, which windows are open now, and
+the next window by name.
+
+## Files
+
+- `src/verdict.js`: the shared rules, mirrored from
+  `templates/verdict/src/lib.rs`. Pure logic, no DOM, no network.
+- `src/cbor.js`: CBOR encoding for transaction arguments.
+- `src/state.js`: CBOR decoding of indexer substates (court, payment and
+  milestone escrows).
+- `src/address.js`: bech32m decoding of otl_ addresses to owner keys.
+- `src/live.js`: instruction builders, timing windows, vote commitments,
+  and the live constants (templates, components, indexer URL, max fee).
+- `src/live-client.js`: the indexer client and the Sapient wallet client
+  (connect, balances, the transaction-request trio, finalization tracking,
+  vote salt storage).
+- `src/app.js`: the hash router and the pages.
 
 ## Tests
 
 ```sh
-npm test             # node --test tests/verdict.test.js, 32 tests
-npm run test:parity  # node --test tests/parity.test.js, 74 tests
-npm run test:all     # both suites, 106 tests
+npm test   # node --test tests/verdict.test.js tests/live.test.js, 76 tests
 ```
 
-The mirror suite checks the panel derivation, the vote commitment bytes, the
-pure JavaScript SHA-256 against node:crypto vectors, majority and split math,
-the settlement amounts, the caller rule, and that the sample data is
-internally consistent and conserves exactly.
+`tests/verdict.test.js` checks the shared rules (panel derivation, vote
+commitment bytes, the pure JavaScript SHA-256 against node:crypto vectors,
+majority and split math, settlement amounts, the caller rule) and that the
+live Dispute 0 fixture is internally consistent: the panel is really derived
+from its draw hash, every commitment is really SHA-256 of vote, salt,
+dispute, and juror (salts 0x51, 0x52, 0x53 from the live mainnet run), the
+majority matches the recorded outcome, and the amounts conserve exactly.
 
-The parity suite proves the simulation in `src/simulation.js` agrees with
-the mirror and with the template rules on every rule and every rejection
-message: the draw delay minimum, the reschedule rule, the reveal window and
-the replacement caller rule, the pool minimums, the draw domain separation,
-the quorum rule, the refuse exclusion, the fee deduction before the split,
-every cell of the settlement matrix, the appeal path, and the no-ruling
-fallback. The engine suite is the other half of the proof, run from the repo
-root with the build target set:
+`tests/live.test.js` checks the live path with no wallet: the CBOR vectors,
+the instruction encoding (register_juror, fund, open_appeal, the stealth
+follow-ups on workspace id 1, escrow creation, commit, reveal, settle,
+claim, evidence), the vote commitment vector against the commitment on
+chain, the timing windows at each epoch of Dispute 0, the indexer response
+decoding from the real mainnet substates saved in `tests/fixtures/`, the
+address decoding, and the funding path choice.
 
-```sh
-CARGO_TARGET_DIR=~/workspace/verdict-build-target cargo test
-```
+The fixtures are the real mainnet court and payment escrow substates,
+fetched from the public indexer on 2026-11-27, plus the network response.
+They are read-only test data, not live state: the app always reads the
+indexer, never the fixtures.
 
 ## Design
 
-NutCheck design language: floating white pill navbar, warm paper `#F6F4EF`,
-electric blue `#0018FF`, white cards, near-black ink, letter cards with blue
-squares, bold sans headings, checkmark ticker strip. `styles.css` holds the
-brand tokens and page layout. `rare-ui.css` holds the component styles only,
-kept separate per the isolation rule.
+OKX theme: OKXSans, lime `#bcff2f`, dark midnight hero, daisyUI components.
+`styles.css` holds the brand tokens and page layout.
 
-Note on the UI library: Rare UI (https://rareui.com) is a copy-paste React
-component registry, not a published stylesheet, so no Rare UI code is vendored
-in this static build. The footer carries the attribution link the Rare UI
-license asks for. Adopting Rare UI components is a defined follow-up for the
-move to React, via the shadcn CLI.
+## Honest limit
 
-## Not in this part
-
-- The live path via Sapient (reading the live Esmeralda indexer and
-  template) is out of scope. The proof page works with published inputs the
-  user can paste or that the sample data provides, and labels what is live
-  versus sample. The simulation page is labelled as a simulation, never as
-  live, and makes no live claim.
-- The settlement routing shown on settled disputes is the routing the
-  templates settle with: the juror fees come first from the principal,
-  capped at the principal, and only the remainder is routed to the payee or
-  the payer.
+No transaction can be submitted from this repo or from a test. Every write
+needs a funded Sapient wallet on mainnet, and the user approves each one in
+the wallet. The app verifies everything up to the approval prompt.
