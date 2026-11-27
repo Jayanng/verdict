@@ -594,8 +594,8 @@ async function renderDispute(id) {
   const isAppealJuror = wallet && d.appealPanel.includes(wallet.ownerKey);
   const isPayer = wallet && escrow.payer === wallet.ownerKey;
   const isPayee = wallet && escrow.payee === wallet.ownerKey;
-  const majority = majorityOutcome(d.reveals, PANEL_SIZE);
-  const appealMajority = d.appealed ? majorityOutcome(d.appealReveals, APPEAL_PANEL_SIZE) : null;
+  const majority = majorityOutcome(d.reveals.map((r) => r.vote), PANEL_SIZE);
+  const appealMajority = d.appealed ? majorityOutcome(d.appealReveals.map((r) => r.vote), APPEAL_PANEL_SIZE) : null;
   page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
     <div class="flex flex-wrap items-center gap-3">
       <h1 class="text-3xl font-bold">Dispute #${d.id}</h1>
@@ -764,7 +764,7 @@ function wireDisputeActions(d, escrow) {
 
   // Anyone: settle, replace, close.
   if (w.canSettle) {
-    const majority = majorityOutcome(d.reveals, PANEL_SIZE);
+    const majority = majorityOutcome(d.reveals.map((r) => r.vote), PANEL_SIZE);
     blocks.push(actionButton("settleBtn", "Settle the dispute", majority.vote !== null ? `A majority is revealed: ${esc(outcomeLabel(majority.vote).toLowerCase())} (${majority.count} of ${d.panel.length}). Settling executes the ruling through the escrow.` : "No majority is revealed yet; the court will refuse the settle until one is."));
   }
   if (w.canReplace) blocks.push(`<div>
@@ -774,14 +774,14 @@ function wireDisputeActions(d, escrow) {
   </div>`);
   if (w.canClose) blocks.push(actionButton("closeBtn", "Close with no ruling", "The reveal window passed and no majority can be reached. Closing returns the principal to the payer and ends the dispute."));
   if (aw && aw.canSettle) {
-    const majority = majorityOutcome(d.appealReveals, APPEAL_PANEL_SIZE);
+    const majority = majorityOutcome(d.appealReveals.map((r) => r.vote), APPEAL_PANEL_SIZE);
     blocks.push(actionButton("settleAppealBtn", "Settle the appeal", majority.vote !== null ? `Appeal majority revealed: ${esc(outcomeLabel(majority.vote).toLowerCase())} (${majority.count} of ${d.appealPanel.length}).` : "No appeal majority is revealed yet."));
   }
   if (aw && aw.canReplace) blocks.push(actionButton("replaceAppealBtn", "Replace the appeal jury", "The appeal reveal window passed without a ruling. A fresh appeal panel is drawn 2 epochs from now."));
 
   // Party: open an appeal.
   if (wallet && (isPayer || isPayee) && d.drawn && !d.settled && !d.closedNoRuling && !d.appealed && d.reveals.length > 0) {
-    const majority = majorityOutcome(d.reveals, PANEL_SIZE);
+    const majority = majorityOutcome(d.reveals.map((r) => r.vote), PANEL_SIZE);
     if (majority.vote !== null) {
       blocks.push(`<div>
         <p class="font-semibold text-sm">Open an appeal</p>
