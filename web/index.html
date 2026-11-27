@@ -48,24 +48,24 @@
           <a class="rui-btn rui-btn-ghost" href="#/" data-home-section="how">See how it works</a>
         </div>
       </div>
-      <div class="ruling-card" aria-label="Sample ruling">
+      <div class="ruling-card" aria-label="Live ruling on Tari mainnet">
         <span class="corner tl"></span><span class="corner tr"></span>
         <span class="corner bl"></span><span class="corner br"></span>
         <div class="rc-head">
-          <span class="rc-title">Dispute #0, milestone escrow</span>
-          <span class="rui-pill green">Settled</span>
+          <span class="rc-title">Dispute #0, payment escrow</span>
+          <span class="rui-pill green">Settled, live</span>
         </div>
-        <div class="rc-amount">490,000 <small>micro-Tari to the payee</small></div>
+        <div class="rc-amount">485,000 <small>micro-Tari back to the payer</small></div>
         <div class="rc-row"><span class="k">Panel</span><span class="v">3 jurors drawn</span></div>
-        <div class="rc-row"><span class="k">Ruling</span><span class="v">Pay, 2 to 1</span></div>
-        <div class="rc-row"><span class="k">Juror fees</span><span class="v">10,000, paid first from the principal</span></div>
+        <div class="rc-row"><span class="k">Ruling</span><span class="v">Refund, 3 to 0</span></div>
+        <div class="rc-row"><span class="k">Juror fees</span><span class="v">15,000, claimed by the three jurors</span></div>
         <div class="rc-row"><span class="k">Vault</span><span class="v">Escrow executed the ruling</span></div>
         <div class="rc-votes">
-          <span class="rc-vote pay">Juror 1: pay</span>
-          <span class="rc-vote pay">Juror 2: pay</span>
-          <span class="rc-vote">Juror 3: refund</span>
+          <span class="rc-vote refund">Juror 1: refund</span>
+          <span class="rc-vote refund">Juror 2: refund</span>
+          <span class="rc-vote refund">Juror 3: refund</span>
         </div>
-        <p class="rc-foot">Sample dispute, shown to explain the flow. No money moved.</p>
+        <p class="rc-foot">Live on Tari mainnet, 27 November 2026. The payee never marked the work delivered. The parties are test accounts run by the team. <a href="#/live">See the full record &rarr;</a></p>
       </div>
     </div>
   </header>
@@ -73,6 +73,35 @@
   <div class="rui-ticker" aria-hidden="true">
     <div class="rui-ticker-track" id="tickerTrack"></div>
   </div>
+
+  <section class="section tight" id="live">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Live on Tari mainnet.</h2>
+        <p class="sec-note">Dispute #0 ran on the real court and the real payment escrow, 27 November 2026. Every address and transaction below is on chain.</p>
+      </div>
+      <div class="rui-card">
+        <div class="fact-grid">
+          <div class="fact"><div class="k">Court template</div><div class="v mono">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</div></div>
+          <div class="fact"><div class="k">Court component</div><div class="v mono">component_c10f3cdd3dca1a72aa193541085ddf0371ba9714911b69787c05d8c55964eeb8</div></div>
+          <div class="fact"><div class="k">Payment escrow template</div><div class="v mono">template_8cdf3c6c92f4c5454b9866a5b77621227153d76df9169b43030cad052cf32f0a</div></div>
+          <div class="fact"><div class="k">Escrow component</div><div class="v mono">component_f691739dd1aeeece373c8a8b8a91bd22ba2a4f11e47d31a48709e6e091d0ec4d</div></div>
+          <div class="fact"><div class="k">Milestone escrow template</div><div class="v mono">template_7f4f64ae9fd2e0f3b1062071fe6c169feb84c671c2b0cafda882ba82b1f07262</div></div>
+          <div class="fact"><div class="k">Principal</div><div class="v">500,000 &micro;T</div></div>
+          <div class="fact"><div class="k">Ruling</div><div class="v">Refund, 3 to 0</div></div>
+          <div class="fact"><div class="k">Settle record</div><div class="v mono">81c99091</div></div>
+        </div>
+        <table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th></tr></thead><tbody>
+          <tr><td>Dispute opened</td><td>39566</td><td class="mono">7acf7943504dbeda6238bf42729824ac30dbbe39713770c6fa20d201090e8a92</td></tr>
+          <tr><td>Jury drawn</td><td>39568</td><td class="mono">319913fd</td></tr>
+          <tr><td>Votes committed</td><td>by 39569</td><td class="mono">a802aea7, 31190404, cb51df6a</td></tr>
+          <tr><td>Votes revealed</td><td>39570</td><td class="mono">dcaa3191, befcd9d8, 0c28e581</td></tr>
+          <tr><td>Settled</td><td>from 39571</td><td class="mono">81c99091</td></tr>
+        </tbody></table>
+        <p class="sec-note" style="margin-top: 16px;">The payer got 485,000 micro-Tari back, the principal less the 15,000 juror fees, paid first. Each juror claimed 5,000. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute. <a href="#/live">See the full record &rarr;</a></p>
+      </div>
+    </div>
+  </section>
 
   <section class="section">
     <div class="wrap">
@@ -115,10 +144,10 @@
         <h2>Why only Tari.</h2>
         <p class="sec-note">Verdict depends on Ootle features no other chain carries the same way. Each one gets one sentence and a link to the proof.</p>
       </div>
-      <div class="why-row"><span class="n">1</span><div><h3>Caller-component access rules</h3><p>The escrow accepts settlement calls from exactly one component, the court, enforced by the caller-component rule.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/adejoke/templates/milestone-escrow/src/lib.rs">Milestone escrow source &rarr;</a></div></div>
-      <div class="why-row"><span class="n">2</span><div><h3>The owner-bypass trap</h3><p>An owned component's owner can bypass its own rules, so only an ownerless escrow makes the caller rule absolute, proven by the owned-twin test.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/adejoke/templates/verdict/tests/indirect_form.rs">Owned-twin test &rarr;</a></div></div>
-      <div class="why-row"><span class="n">3</span><div><h3>Epoch hashes as a fairness source</h3><p>The draw commits to a future epoch hash that nobody knows at open, so nobody can grind the panel by opening disputes until they get a friendly jury.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/adejoke/templates/verdict/src/lib.rs">Court source, draw_jury &rarr;</a></div></div>
-      <div class="why-row"><span class="n">4</span><div><h3>Vaults that belong to their component</h3><p>A vault moves only inside its own component's code, which is why the escrow executes the ruling and the court never touches the money.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/adejoke/docs/ADAPTER-SPEC.md">Adapter spec &rarr;</a></div></div>
+      <div class="why-row"><span class="n">1</span><div><h3>Caller-component access rules</h3><p>The escrow accepts settlement calls from exactly one component, the court, enforced by the caller-component rule.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/milestone-escrow/src/lib.rs">Milestone escrow source &rarr;</a></div></div>
+      <div class="why-row"><span class="n">2</span><div><h3>The owner-bypass trap</h3><p>An owned component's owner can bypass its own rules, so only an ownerless escrow makes the caller rule absolute, proven by the owned-twin test.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/verdict/tests/indirect_form.rs">Owned-twin test &rarr;</a></div></div>
+      <div class="why-row"><span class="n">3</span><div><h3>Epoch hashes as a fairness source</h3><p>The draw commits to a future epoch hash that nobody knows at open, so nobody can grind the panel by opening disputes until they get a friendly jury.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/templates/verdict/src/lib.rs">Court source, draw_jury &rarr;</a></div></div>
+      <div class="why-row"><span class="n">4</span><div><h3>Vaults that belong to their component</h3><p>A vault moves only inside its own component's code, which is why the escrow executes the ruling and the court never touches the money.</p><a class="proof" href="https://github.com/Jayanng/verdict/blob/main/docs/ADAPTER-SPEC.md">Adapter spec &rarr;</a></div></div>
       <div class="why-row"><span class="n">5</span><div><h3>The engine that enforces all of it</h3><p>Every rule above is enforced by the Ootle engine in tests, not by a promise in a document.</p><a class="proof" href="https://github.com/Jayanng/verdict/actions">Test runs on GitHub &rarr;</a></div></div>
     </div>
   </section>
@@ -188,8 +217,8 @@
         <div>
           <h4>Proof</h4>
           <a href="https://github.com/Jayanng/verdict">Code on GitHub</a>
-          <a href="https://github.com/Jayanng/verdict/blob/adejoke/docs/ADAPTER-SPEC.md">Adapter spec</a>
-          <a href="https://github.com/Jayanng/verdict/blob/adejoke/docs/SETTLEMENT.md">Settlement doc</a>
+          <a href="https://github.com/Jayanng/verdict/blob/main/docs/ADAPTER-SPEC.md">Adapter spec</a>
+          <a href="https://github.com/Jayanng/verdict/blob/main/docs/SETTLEMENT.md">Settlement doc</a>
           <a href="https://github.com/Jayanng/verdict/actions">Engine tests</a>
         </div>
       </div>
@@ -197,7 +226,7 @@
     <div class="credits">
       <span>UI components: <a href="https://rareui.com">Rare UI</a></span>
       <span>AI-agent-assisted build, disclosed</span>
-      <span>Sample data is labelled on every page. Nothing here is live chain data yet.</span>
+      <span>Dispute #0 is live Tari mainnet data. Sample disputes are labelled on every page.</span>
     </div>
   </div>
 </footer>

@@ -1,9 +1,12 @@
 // Verdict web app: hash router, pages, and the proof-page tamper checks.
 // Static site, no build step. All hashing runs in the browser with the pure
-// SHA-256 in src/verdict.js. All data shown is sample data, labelled on the
-// page, until the live path via Sapient is wired.
+// SHA-256 in src/verdict.js. Dispute #0 is live Tari mainnet data, from
+// src/live-dispute.js; the other disputes are samples, labelled on the
+// page. The live path via Sapient, for opening disputes from this site,
+// is not wired yet.
 
 import { SAMPLE } from "./sample-data.js";
+import { LIVE } from "./live-dispute.js";
 import {
   PANEL_SIZE,
   JUROR_FEE,
@@ -30,6 +33,7 @@ const page = document.getElementById("page");
 const HOME_HTML = page.innerHTML;
 
 const TICKER_ITEMS = [
+  "first dispute settled live on mainnet",
   "court never touches the money",
   "escrow executes the ruling",
   "caller rule accepts exactly one component",
@@ -61,7 +65,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Is this live on chain yet?",
-    a: "No. The live path via Sapient is not wired yet, so this app shows sample inputs, clearly labelled as samples, and the proof checks run in your browser against those inputs. The engine tests in the repo are the live verification so far: 102 tests, run with cargo test.",
+    a: "Yes. Dispute #0 ran live on Tari mainnet on 27 November 2026: three jurors drew, committed, revealed, and ruled refund 3 to 0, and the payment escrow executed the ruling. The payer got 485,000 micro-Tari back. The full record, with every transaction hash, is on the live dispute page. The parties were test accounts run by the team, disclosed as such. The other disputes on this site are samples, labelled on every page.",
   },
 ];
 
@@ -84,6 +88,10 @@ function shortHex(hex) {
 
 function sampleNote(text) {
   return `<div class="sample-note"><b>Sample data.</b> ${text}</div>`;
+}
+
+function liveNote(text) {
+  return `<div class="live-note"><b>Live on Tari mainnet.</b> ${text}</div>`;
 }
 
 function statusPill(status) {
@@ -145,11 +153,116 @@ function renderApp() {
           <h2>Disputes.</h2>
           <p class="sec-note">Every dispute is a proof page: draw inputs, panel, commits, reveals, ruling, and the caller rule. Click one to check it.</p>
         </div>
+        ${liveNote(`Dispute #0 ran live on Tari mainnet on ${esc(LIVE.date)} and settled refund, 3 to 0. The payer got ${fmt(LIVE.dispute.payerAmount)} micro-Tari back. The payer, payee, and jurors are test accounts run by the team, disclosed as such.`)}
+        <div class="rui-card mt-24" style="padding: 4px 26px;">
+          <div class="dispute-row">
+            <div class="body">
+              <h3><a href="#/live">Dispute #0: ${esc(LIVE.dispute.title)}</a></h3>
+              <p>${esc(LIVE.dispute.escrowType)} on Tari mainnet, settled ${esc(LIVE.date)}.</p>
+              <div class="meta">
+                <span>Principal <b>${fmt(LIVE.dispute.principal)} &micro;T</b></span>
+                <span>Status <b>settled</b></span>
+                <span>Outcome <b>refund, 3 to 0</b></span>
+              </div>
+            </div>
+            <span class="rui-pill green">Live</span>
+          </div>
+        </div>
         ${sampleNote("These three disputes are samples, generated from the template rules so the proof checks pass on them. No money moved, no key is a real person, and no hash is on chain.")}
         <div class="rui-card mt-24" style="padding: 4px 26px;">${rows}</div>
         <div class="form-actions">
           <a class="rui-btn" href="#/open">Open a dispute</a>
           <a class="rui-btn rui-btn-ghost" href="#/juror">Become a juror</a>
+        </div>
+      </div>
+    </section>`;
+  window.scrollTo(0, 0);
+}
+
+// ----- live mainnet dispute -----
+
+function renderLive() {
+  const d = LIVE.dispute;
+  const timeline = [
+    { step: "Escrow funded", epoch: "before open", tx: LIVE.dispute.fundTx, fee: LIVE.dispute.fundTxFee },
+    { step: "Dispute opened", epoch: String(d.openEpoch), tx: d.openTx, fee: d.openTxFee },
+    { step: "Jury drawn", epoch: String(d.drawEpoch), tx: d.drawTx, fee: d.drawTxFee },
+    { step: "Votes committed", epoch: `by ${d.commitDeadlineEpoch}`, tx: d.commitTxs.join(", "), fee: null },
+    { step: "Votes revealed", epoch: String(d.revealEpoch), tx: d.revealTxs.join(", "), fee: null },
+    { step: "Settled", epoch: `from ${d.settleEpoch}`, tx: d.settleTx, fee: d.settleTxFee },
+  ];
+  const timelineRows = timeline.map((row) => `<tr>
+      <td>${esc(row.step)}</td>
+      <td>${esc(row.epoch)}</td>
+      <td class="mono">${esc(row.tx)}</td>
+      <td>${row.fee === null ? "see log" : `${fmt(row.fee)} &micro;T`}</td>
+    </tr>`).join("");
+  const panelRows = d.panel.map((p) => `<tr>
+      <td>${esc(p.label)}</td>
+      <td class="mono">${shortHex(p.key)}</td>
+      <td>${esc(VOTE_LABELS[p.vote])}</td>
+      <td class="mono">${esc(p.commitTx)}</td>
+      <td class="mono">${esc(p.revealTx)}</td>
+    </tr>`).join("");
+  const claimRows = d.feeClaims.map((c) => `<tr>
+      <td>${esc(c.label)}</td>
+      <td>${fmt(c.amount)} &micro;T</td>
+      <td>${c.claimed ? `claimed, ${esc(c.claimTx)}` : "owed, not yet claimed"}</td>
+    </tr>`).join("");
+  page.innerHTML = `
+    <section class="section tight">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Dispute #${d.id}: ${esc(d.title)}</h2>
+          <p class="sec-note">${esc(d.escrowType)} on Tari mainnet, settled ${esc(LIVE.date)}. Principal ${fmt(d.principal)} micro-Tari.</p>
+        </div>
+        ${liveNote(`Every address and transaction below is on Tari mainnet. The payer, payee, and jurors are test accounts run by the team, disclosed as such. This was a live run of the court, not a real client dispute, and no real user is behind any party.`)}
+        <div class="form-actions" style="margin-bottom: 24px;">
+          <a class="rui-btn rui-btn-ghost" href="#/app">&larr; All disputes</a>
+          <span class="rui-pill green">Settled, live</span>
+        </div>
+        <div class="rui-card">
+          <h3>On chain addresses</h3>
+          <div class="fact-grid mt-16">
+            <div class="fact"><div class="k">Court template</div><div class="v mono">${esc(LIVE.courtTemplate)}</div></div>
+            <div class="fact"><div class="k">Court component</div><div class="v mono">${esc(LIVE.courtComponent)}</div></div>
+            <div class="fact"><div class="k">Payment escrow template</div><div class="v mono">${esc(LIVE.paymentEscrowTemplate)}</div></div>
+            <div class="fact"><div class="k">Escrow component</div><div class="v mono">${esc(LIVE.escrowComponent)}</div></div>
+            <div class="fact"><div class="k">Milestone escrow template</div><div class="v mono">${esc(LIVE.milestoneEscrowTemplate)}</div></div>
+            <div class="fact"><div class="k">Court publish fee</div><div class="v">${fmt(LIVE.courtTemplateFee)} &micro;T</div></div>
+            <div class="fact"><div class="k">Court publish record</div><div class="v mono">${esc(LIVE.courtTemplateTx)}</div></div>
+            <div class="fact"><div class="k">Escrow publish records</div><div class="v mono">${esc(LIVE.paymentEscrowTemplateTx)}<br>${esc(LIVE.milestoneEscrowTemplateTx)}</div></div>
+          </div>
+        </div>
+
+        <div class="rui-card mt-24">
+          <h3>Timeline, epoch by epoch</h3>
+          <table class="rui-table mt-16"><thead><tr><th>Step</th><th>Epoch</th><th>Transaction</th><th>Fee</th></tr></thead><tbody>${timelineRows}</tbody></table>
+          <p class="sec-note" style="margin-top: 12px;">The draw ran only in the locked epoch, commits only up to the deadline epoch, reveals only in the reveal epoch, and settle only once the reveal window had passed. Early attempts were refused by the court, and each refusal is visible in the driver log.</p>
+        </div>
+
+        <div class="rui-card mt-24">
+          <h3>Panel, 3 jurors drawn</h3>
+          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th><th>Vote</th><th>Commit</th><th>Reveal</th></tr></thead><tbody>${panelRows}</tbody></table>
+        </div>
+
+        <div class="rui-card mt-24">
+          <h3>Ruling: ${esc(d.outcome)}</h3>
+          <p class="lede" style="margin-top: 8px;">${esc(d.ruling)}</p>
+          <div class="fact-grid mt-24">
+            <div class="fact"><div class="k">Payer amount, net of fees</div><div class="v">${fmt(d.payerAmount)} &micro;T</div></div>
+            <div class="fact"><div class="k">Payee amount</div><div class="v">${fmt(d.payeeAmount)} &micro;T</div></div>
+            <div class="fact"><div class="k">Juror fees, paid first</div><div class="v">${fmt(d.fees)} &micro;T</div></div>
+            <div class="fact"><div class="k">Majority</div><div class="v">3 of 3 jurors</div></div>
+            <div class="fact"><div class="k">Settlement record</div><div class="v mono">${esc(d.settleTx)}</div></div>
+          </div>
+          <p class="sec-note" style="margin-top: 16px;">Payee, payer net, and fees sum to the principal exactly. The escrow's own code moved its own vault on the court's ruling, and the court never touched the money.</p>
+        </div>
+
+        <div class="rui-card mt-24">
+          <h3>Juror fee claims</h3>
+          <p class="sec-note">Each juror claimed ${fmt(d.jurorFee)} micro-Tari, by naming their own account.</p>
+          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table>
         </div>
       </div>
     </section>`;
@@ -994,6 +1107,11 @@ function route() {
   if (name === "dispute") {
     renderDispute(Number(parts[1]));
     setActiveNav("disputes");
+    return;
+  }
+  if (name === "live") {
+    renderLive();
+    setActiveNav("app");
     return;
   }
   if (name === "open") {
