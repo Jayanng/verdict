@@ -109,12 +109,12 @@
         <h2>The court never touches the money.</h2>
         <p class="sec-note">A freelancer and a client lock money in an Ootle escrow. The deal goes wrong, the client goes silent, or the freelancer disappears. Either side opens a dispute, three bonded strangers rule it, and the escrow's own code moves its own vault. The court issues the ruling and nothing else.</p>
       </div>
-      <div class="court-grid">
-        <div class="court-card"><div class="letter">C</div><h3>Open a dispute</h3><div class="tag">either side, one dispute</div><p>Either side opens a dispute and the escrow freezes its own vault, so nothing moves while the court rules.</p></div>
-        <div class="court-card"><div class="letter">O</div><h3>Post the evidence</h3><div class="tag">up to 3 items per side</div><p>Each item is bound by its SHA-256 hash. Posted evidence cannot change, and the page checks the hash at display time.</p></div>
-        <div class="court-card"><div class="letter">U</div><h3>Draw the jury</h3><div class="tag">future epoch hash</div><p>Three bonded strangers, drawn from a future epoch hash nobody could predict when the dispute opened.</p></div>
-        <div class="court-card"><div class="letter">R</div><h3>Vote in secret</h3><div class="tag">commit, then reveal</div><p>Jurors commit a hash of their vote first, then reveal it, so nobody can copy another juror's vote.</p></div>
-        <div class="court-card"><div class="letter">T</div><h3>The escrow executes</h3><div class="tag">indirect form</div><p>The court issues the ruling. The escrow's own ownerless code moves its own vault, and its settlement method accepts calls from exactly one component: the court.</p></div>
+      <div class="court-flow">
+        <div class="court-step"><div class="disc">1</div><h3>Open a dispute</h3><div class="tag">either side, one dispute</div><p>Either side opens a dispute and the escrow freezes its own vault, so nothing moves while the court rules.</p></div>
+        <div class="court-step"><div class="disc">2</div><h3>Post the evidence</h3><div class="tag">up to 3 items per side</div><p>Each item is bound by its SHA-256 hash. Posted evidence cannot change, and the page checks the hash at display time.</p></div>
+        <div class="court-step"><div class="disc">3</div><h3>Draw the jury</h3><div class="tag">future epoch hash</div><p>Three bonded strangers, drawn from a future epoch hash nobody could predict when the dispute opened.</p></div>
+        <div class="court-step"><div class="disc">4</div><h3>Vote in secret</h3><div class="tag">commit, then reveal</div><p>Jurors commit a hash of their vote first, then reveal it, so nobody can copy another juror's vote.</p></div>
+        <div class="court-step"><div class="disc">5</div><h3>The escrow executes</h3><div class="tag">indirect form</div><p>The court issues the ruling. The escrow's own ownerless code moves its own vault, and its settlement method accepts calls from exactly one component: the court.</p></div>
       </div>
     </div>
   </section>
@@ -202,9 +202,10 @@
 <footer class="footer">
   <div class="wrap">
     <div class="f-grid">
-      <div>
-        <p class="wordmark">verdict</p>
+      <div class="f-brand">
+        <p class="f-name"><span class="mark">v</span>Verdict</p>
         <p>When an Ootle escrow deal goes wrong, three bonded strangers rule it and the loser pays. The court never touches the money.</p>
+        <p class="f-live"><span class="dot"></span>Dispute #0 settled live on Tari mainnet</p>
       </div>
       <div class="cols">
         <div>
@@ -221,9 +222,18 @@
           <a href="https://github.com/Jayanng/verdict/blob/main/docs/SETTLEMENT.md">Settlement doc</a>
           <a href="https://github.com/Jayanng/verdict/actions">Engine tests</a>
         </div>
+        <div>
+          <h4>On chain</h4>
+          <span class="f-k">Court template</span>
+          <a class="mono" href="#/live">template_8e6ffa95e2139aecd38f1ecfc6e2040b3f087f8ddda33fbbcc4d7ca7ef5e5515</a>
+          <span class="f-k">Settle record</span>
+          <a class="mono" href="#/live">81c99091</a>
+        </div>
       </div>
     </div>
-    <div class="credits">
+  </div>
+  <div class="f-strip">
+    <div class="wrap f-strip-inner">
       <span>UI components: <a href="https://rareui.com">Rare UI</a></span>
       <span>AI-agent-assisted build, disclosed</span>
       <span>Dispute #0 is live Tari mainnet data. Sample disputes are labelled on every page.</span>
