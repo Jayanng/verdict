@@ -543,14 +543,14 @@ function windowsHtml(d) {
     ["Draw", `epoch ${fmt(w.drawEpoch)}`, w.canDraw ? "open now" : d.drawn ? "done" : epoch < w.drawEpoch ? "not yet" : "missed, reschedule"],
     ["Commit votes", `by epoch ${fmt(w.commitDeadline)}`, w.canCommit ? "open now" : "closed"],
     ["Reveal votes", `epoch ${fmt(w.revealEpoch)}`, w.canReveal ? "open now" : "closed"],
-    ["Settle, replace, close", `from epoch ${fmt(w.revealDeadline + 1)}`, w.canSettle ? "open now" : "not yet"],
+    ["Settle, replace, close", `from epoch ${fmt(w.revealEpoch + 1)}`, w.canSettle ? "open now" : "not yet"],
   ];
   if (aw) {
     rows.push(
       ["Appeal draw", `epoch ${fmt(aw.drawEpoch)}`, aw.canDraw ? "open now" : d.appealDrawn ? "done" : "not yet"],
       ["Appeal commit", `by epoch ${fmt(aw.commitDeadline)}`, aw.canCommit ? "open now" : "closed"],
       ["Appeal reveal", `epoch ${fmt(aw.revealEpoch)}`, aw.canReveal ? "open now" : "closed"],
-      ["Appeal settle", `from epoch ${fmt(aw.revealDeadline + 1)}`, aw.canSettle ? "open now" : "not yet"],
+      ["Appeal settle", `from epoch ${fmt(aw.revealEpoch + 1)}`, aw.canSettle ? "open now" : "not yet"],
     );
   }
   const next = (aw && aw.nextWindow) || w.nextWindow;

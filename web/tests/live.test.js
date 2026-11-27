@@ -349,6 +349,9 @@ describe("timing windows", () => {
     assert.equal(firstRoundWindows(drawn, 39571).canSettle, true);
     assert.equal(firstRoundWindows(drawn, 39571).canReplace, true);
     assert.equal(firstRoundWindows(drawn, 39571).canClose, true);
+    // The settle epoch is the first epoch after the reveal epoch.
+    assert.equal(firstRoundWindows(drawn, 39571).revealEpoch + 1, 39571);
+    assert.equal(firstRoundWindows(drawn, 39571).revealEpoch, D0.revealDeadline);
   });
 
   test("a settled dispute has no open window", () => {
