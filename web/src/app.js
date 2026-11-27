@@ -182,7 +182,7 @@ function renderLive() {
 
         <div class="rui-card mt-24">
           <h3>Panel, 3 jurors drawn</h3>
-          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th><th>Vote</th><th>Commit</th><th>Reveal</th></tr></thead><tbody>${panelRows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th><th>Vote</th><th>Commit</th><th>Reveal</th></tr></thead><tbody>${panelRows}</tbody></table></div>
         </div>
 
         <div class="rui-card mt-24">
@@ -201,7 +201,7 @@ function renderLive() {
         <div class="rui-card mt-24">
           <h3>Juror fee claims</h3>
           <p class="sec-note">Each juror claimed ${fmt(d.jurorFee)} micro-Tari, by naming their own account.</p>
-          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table></div>
         </div>
       </div>
     </section>`;
@@ -297,13 +297,13 @@ function renderDispute(id) {
 
         <div class="rui-card mt-24">
           <h3>Panel, ${d.panel.length} jurors drawn</h3>
-          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th></tr></thead><tbody>${panelRows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Key</th></tr></thead><tbody>${panelRows}</tbody></table></div>
         </div>
 
         <div class="rui-card mt-24">
           <h3>Commits and reveals</h3>
           <p class="sec-note">Each commitment is SHA-256 of (vote, salt, dispute id, juror). Press Verify to recompute one in this browser and compare it to the stored commitment.</p>
-          <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Vote</th><th>Commitment</th><th></th><th></th></tr></thead><tbody>${voteRows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Vote</th><th>Commitment</th><th></th><th></th></tr></thead><tbody>${voteRows}</tbody></table></div>
         </div>
 
         ${ruling}
@@ -672,15 +672,15 @@ function renderOpenStep() {
     body.innerHTML = `
       <h3>Review the draft</h3>
       <p class="sec-note">Check everything before saving. This draft lives in your browser session only.</p>
-      <table class="rui-table mt-16"><tbody>
+      <div class="table-scroll"><table class="rui-table mt-16"><tbody>
         <tr><td><b>Escrow</b></td><td>${esc(draft.escrowType)}</td></tr>
         <tr><td><b>Principal</b></td><td>${fmt(draft.principal)} &micro;T</td></tr>
         <tr><td><b>Milestones</b></td><td>${milestones} &micro;T</td></tr>
         <tr><td><b>Payer</b></td><td>${esc(draft.payerName)}</td></tr>
         <tr><td><b>Payee</b></td><td>${esc(draft.payeeName)}</td></tr>
-      </tbody></table>
+      </tbody></table></div>
       <h3 class="mt-24">Evidence, ${draft.evidence.length} item(s)</h3>
-      <table class="rui-table mt-16"><thead><tr><th>Item</th><th>Text</th><th>SHA-256</th></tr></thead><tbody>${evidenceRows}</tbody></table>
+      <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Item</th><th>Text</th><th>SHA-256</th></tr></thead><tbody>${evidenceRows}</tbody></table></div>
       <div class="result-box hidden" id="draftSaved"></div>
       <div class="form-actions">
         <button class="rui-btn rui-btn-ghost" type="button" id="openBack">Back</button><span class="spacer"></span>
@@ -746,7 +746,7 @@ function renderJuror() {
         <div class="rui-card mt-24">
           <h3>Demo pool, seeded with known testers and disclosed</h3>
           <p class="sec-note">The demo pool is small and seeded on purpose, and its size is disclosed here rather than hidden. These are sample testers, not real people, and their keys are sample keys.</p>
-          <table class="rui-table mt-16"><thead><tr><th>Tester</th><th>Key</th><th>Bond</th></tr></thead><tbody>${rows}</tbody></table>
+          <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Tester</th><th>Key</th><th>Bond</th></tr></thead><tbody>${rows}</tbody></table></div>
         </div>
         <div class="form-actions">
           <button class="rui-btn" type="button" id="registerJuror">Register as a juror</button>
@@ -835,11 +835,11 @@ function renderSimState(court, disputeId) {
       <div class="fact"><div class="k">Payee balance</div><div class="v">${fmt(court.balance("Bola, freelancer"))} &micro;T</div></div>
     </div>
     <h3 class="mt-24">First-round panel</h3>
-    <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${panelRows || "<tr><td colspan=\"2\">No panel drawn yet.</td></tr>"}</tbody></table>
+    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${panelRows || "<tr><td colspan=\"2\">No panel drawn yet.</td></tr>"}</tbody></table></div>
     ${d.appealed ? `<h3 class="mt-24">Appeal panel</h3>
-    <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${appealRows || "<tr><td colspan=\"2\">No appeal panel drawn yet.</td></tr>"}</tbody></table>` : ""}
+    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Revealed vote</th></tr></thead><tbody>${appealRows || "<tr><td colspan=\"2\">No appeal panel drawn yet.</td></tr>"}</tbody></table></div>` : ""}
     ${claimRows ? `<h3 class="mt-24">Fee claims</h3>
-    <table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table>` : ""}`;
+    <div class="table-scroll"><table class="rui-table mt-16"><thead><tr><th>Juror</th><th>Amount</th><th>State</th></tr></thead><tbody>${claimRows}</tbody></table></div>` : ""}`;
 }
 
 function simLog(message, kind) {
