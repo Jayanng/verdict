@@ -1265,8 +1265,8 @@ function renderJuror() {
     <div id="jurorStatus" class="alert alert-info shadow-sm hidden mt-4"><span></span></div>
     <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
       <h3 class="card-title text-base">Your standing</h3>
-      ${!wallet ? `<p class="text-sm">Connect your Sapient wallet to see whether you are a juror.</p>
-      <div class="card-actions mt-2"><button id="jurorConnectBtn" class="btn btn-primary btn-sm">Connect wallet</button></div>`
+      ${!wallet ? `<p class="text-sm">Connect your Sapient wallet to see whether you are a juror. Registering puts up a ${fmt(BOND_FLOOR)} µTari bond from your wallet.</p>
+      <div class="card-actions mt-2"><button id="registerJurorBtn" class="btn btn-primary btn-sm">Register as a juror · ${fmt(BOND_FLOOR)} µTari bond</button><button id="jurorConnectBtn" class="btn btn-outline btn-sm">Connect wallet</button></div>`
       : myJuror ? `<p class="text-sm">You are a juror. Your bond is ${fmt(myJuror.bond)} µTari.</p>
       <p class="text-sm text-black/60 mt-2">When a dispute you are drawn for reaches its draw epoch, your vote is due: commit by the commit deadline, reveal at the reveal epoch.</p>`
       : `<p class="text-sm">You are not a juror yet. Registering puts up a ${fmt(BOND_FLOOR)} µTari bond from your wallet${tariBalance ? ` (you hold ${fmt(tariBalance.confidentialAmount)} µTari privately and ${fmt(tariBalance.amount)} µTari publicly)` : ""}.</p>
