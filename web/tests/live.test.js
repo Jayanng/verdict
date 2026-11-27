@@ -572,6 +572,9 @@ describe("resilient finalization tracking", () => {
     });
     assert.deepEqual(out, FINALIZED.Finalized);
     assert.ok(statuses.some((s) => s.includes("indexer is slow")));
+    // The slow-read status keeps the hash in view, so the user can
+    // verify the transaction independently while the indexer is slow.
+    assert.ok(statuses.some((s) => s.includes("indexer is slow") && s.includes(TX)));
   });
 
   test("waitFinalized reports a tracking interruption with the hash, never a raw abort", async () => {

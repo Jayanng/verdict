@@ -157,7 +157,9 @@ export async function waitFinalized(txId, { onStatus = null, tries = 72, delayMs
       res = await fetchTxResult(txId, indexer, { timeoutMs: fetchTimeoutMs, retries: fetchRetries });
     } catch (error) {
       if (isTransientFetchError(error)) {
-        if (onStatus) onStatus("the indexer is slow, still waiting for finalization");
+        // The hash stays in the status: when the indexer is slow is
+        // exactly when the user needs it to verify independently.
+        if (onStatus) onStatus(`the indexer is slow, still waiting for finalization. Transaction ${txId}`);
         await sleep(delayMs);
         continue;
       }
