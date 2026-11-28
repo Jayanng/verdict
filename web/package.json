@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "serve": "python3 -m http.server 8000",
-    "test": "node --test tests/verdict.test.js tests/live.test.js tests/gate.test.js"
+    "test": "node --test tests/verdict.test.js tests/live.test.js tests/gate.test.js tests/tx-modal.test.js"
   },
   "type": "module",
   "version": "0.1.0"

@@ -135,7 +135,7 @@
               <div class="flex justify-between gap-4"><span class="text-white/50">Refunded to payer</span><span id="heroRefund" class="font-semibold text-right text-[#BCFF2F]">…</span></div>
               <div class="flex justify-between gap-4"><span class="text-white/50">Juror fees</span><span id="heroFees" class="font-semibold text-right">…</span></div>
             </div>
-            <p id="heroNote" class="text-white/70 text-sm mt-4">Reading the live record from the court…</p>
+            <p id="heroNote" class="text-white/70 text-sm mt-4"><span class="loading loading-spinner loading-xs"></span> Reading the live record from the court…</p>
             <div class="card-actions mt-5">
               <a class="btn btn-primary btn-block" href="#/" data-home-section="ruling">See the full record</a>
             </div>
@@ -167,7 +167,7 @@
       <div class="stat">
         <div class="stat-title font-semibold">First dispute</div>
         <div id="statFirstDispute" class="stat-value">…</div>
-        <div id="statFirstDisputeDesc" class="stat-desc">Reading the live record…</div>
+        <div id="statFirstDisputeDesc" class="stat-desc"><span class="loading loading-spinner loading-xs"></span> Reading the live record…</div>
       </div>
       <div class="stat">
         <div class="stat-title font-semibold">Funds the court holds</div>
@@ -288,13 +288,13 @@
       <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mt-4">Dispute #0, the first ruling, in full</h2>
       <p class="max-w-2xl text-black/70 mt-3">A real case, run end to end on Tari mainnet. Every step below happened on chain, in order.</p>
       <ul id="rulingTimeline" class="timeline timeline-vertical lg:timeline-horizontal mt-10">
-        <li class="alert alert-info">Reading the live record from the court…</li>
+        <li class="alert alert-info"><span class="loading loading-spinner loading-sm"></span> Reading the live record from the court…</li>
       </ul>
       <div class="card bg-white shadow-lg ring-1 ring-black/5 mt-10">
         <div class="overflow-x-auto">
           <table class="table table-zebra">
             <tbody id="rulingTableBody">
-              <tr><td>Reading the live record from the court…</td></tr>
+              <tr><td><span class="loading loading-spinner loading-sm"></span> Reading the live record from the court…</td></tr>
             </tbody>
           </table>
         </div>
@@ -432,6 +432,41 @@
     <div class="modal-action">
       <button id="walletGateConnectBtn" class="btn btn-primary">Connect wallet</button>
       <button id="walletGateCloseBtn" class="btn btn-ghost">Not now</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="txProgressModal" class="modal">
+  <div class="modal-box bg-white text-black">
+    <h3 id="txProgressTitle" class="font-bold text-lg">Working…</h3>
+    <div class="flex items-center gap-3 py-4">
+      <span class="loading loading-spinner loading-lg text-black"></span>
+      <p id="txProgressStep" class="text-sm text-black/70">Waiting for your wallet approval. Check Sapient and approve the transaction.</p>
+    </div>
+    <div id="txProgressHash" class="hidden">
+      <p class="text-xs font-semibold text-black/50">Transaction</p>
+      <p id="txProgressHashText" class="font-mono text-xs break-all"></p>
+      <p class="mt-1"><a id="txProgressLink" class="link link-primary text-sm" href="#" target="_blank" rel="noopener">View on Veil explorer &rarr;</a></p>
+    </div>
+    <p class="text-xs text-black/50 mt-4">Mainnet finalization is normally well under a minute. If the indexer is slow, the hash above is your proof the transaction was submitted.</p>
+  </div>
+</dialog>
+
+<dialog id="txResultModal" class="modal">
+  <div class="modal-box bg-white text-black">
+    <div class="flex items-center gap-2">
+      <span id="txResultBadge" class="badge badge-success">Confirmed</span>
+      <h3 id="txResultTitle" class="font-bold text-lg">Confirmed on chain</h3>
+    </div>
+    <p id="txResultBody" class="py-4 text-sm text-black/70"></p>
+    <div id="txResultHash" class="hidden">
+      <p class="text-xs font-semibold text-black/50">Transaction</p>
+      <p id="txResultHashText" class="font-mono text-xs break-all"></p>
+      <p class="mt-1"><a id="txResultLink" class="link link-primary text-sm" href="#" target="_blank" rel="noopener">View on Veil explorer &rarr;</a></p>
+    </div>
+    <div class="modal-action">
+      <a id="txResultFollowUp" class="btn btn-primary hidden" href="#">View the updated record</a>
+      <button id="txResultCloseBtn" class="btn btn-ghost">Close</button>
     </div>
   </div>
 </dialog>
