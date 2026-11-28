@@ -41,6 +41,9 @@ import {
   submitEvidenceInstructions,
   createPaymentEscrowInstructions,
   createMilestoneEscrowInstructions,
+  defaultDeadlineEpoch,
+  DEADLINE_HINT,
+  OPEN_DEADLINE_SLACK_EPOCHS,
   stealthRegisterJurorFollowUps,
   stealthFundFollowUps,
   stealthOpenAppealFollowUps,
@@ -643,5 +646,22 @@ describe("resilient finalization tracking", () => {
     // finalization, so the user can verify independently.
     assert.ok(statuses.some((s) => s.includes(TX)));
     assert.ok(!statuses.some((s) => /failed/i.test(s)));
+  });
+});
+
+describe("open a dispute: escrow deadline default", () => {
+  test("the default deadline is the live epoch plus 5, not plus 200", () => {
+    assert.equal(OPEN_DEADLINE_SLACK_EPOCHS, 5);
+    assert.equal(defaultDeadlineEpoch(39848), 39853);
+    assert.equal(defaultDeadlineEpoch(0), 5);
+  });
+
+  test("the deadline hint says it is only an expiry, not a wait", () => {
+    assert.match(DEADLINE_HINT, /only the latest/);
+    assert.match(DEADLINE_HINT, /happen the moment you click/);
+    assert.match(DEADLINE_HINT, /nothing waits for the deadline/);
+    assert.match(DEADLINE_HINT, /about 20 minutes/);
+    assert.doesNotMatch(DEADLINE_HINT, /three days/);
+    assert.doesNotMatch(DEADLINE_HINT, /200 epochs/);
   });
 });

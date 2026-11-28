@@ -308,6 +308,20 @@ export function createMilestoneEscrowInstructions(arbitrator, payeeKeyHex, miles
   ];
 }
 
+// The default escrow deadline: the live epoch plus 5. The deadline is
+// only an expiry, not a wait: the escrow is funded and the dispute is
+// opened the moment the user clicks, so 5 epochs (about an hour and
+// forty minutes, at about 20 minutes an epoch) is slack for the three
+// setup transactions, not a schedule.
+export const OPEN_DEADLINE_SLACK_EPOCHS = 5;
+
+export function defaultDeadlineEpoch(epoch) {
+  return epoch + OPEN_DEADLINE_SLACK_EPOCHS;
+}
+
+export const DEADLINE_HINT =
+  "The deadline is only the latest the funding and opening can happen by. They happen the moment you click, nothing waits for the deadline. An epoch is about 20 minutes, so 5 epochs gives about an hour and forty minutes of slack.";
+
 export function markDeliveredInstructions(escrowComponent, index = null) {
   // Payment escrow takes no index; milestone escrow takes the milestone
   // index. The caller passes null for a payment escrow.

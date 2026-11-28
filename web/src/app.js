@@ -53,6 +53,8 @@ import {
   replaceAppealJuryInstructions,
   createPaymentEscrowInstructions,
   createMilestoneEscrowInstructions,
+  defaultDeadlineEpoch,
+  DEADLINE_HINT,
   markDeliveredInstructions,
   approveEscrowInstructions,
   stealthRegisterJurorFollowUps,
@@ -1108,8 +1110,8 @@ function renderOpen() {
       </div>
       <div class="form-control mt-2">
         <label class="label"><span class="label-text">Deadline epoch</span></label>
-        <input id="deadlineInput" class="input input-bordered" type="number" min="1" value="${epoch ? epoch + 200 : ""}" placeholder="epoch, about 20 minutes each">
-        <label class="label"><span class="label-text-alt">The escrow must be funded before this epoch, and the dispute must open before it too. 200 epochs is about three days.</span></label>
+        <input id="deadlineInput" class="input input-bordered" type="number" min="1" value="${epoch ? defaultDeadlineEpoch(epoch) : ""}" placeholder="epoch, about 20 minutes each">
+        <label class="label"><span class="label-text-alt">${DEADLINE_HINT}</span></label>
       </div>
       <button id="createEscrowBtn" class="btn btn-primary btn-sm mt-3">Create escrow</button>`}
     </div></div>
