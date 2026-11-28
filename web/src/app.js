@@ -55,6 +55,7 @@ import {
   createMilestoneEscrowInstructions,
   defaultDeadlineEpoch,
   DEADLINE_HINT,
+  DEFAULT_DRAW_DELAY,
   markDeliveredInstructions,
   approveEscrowInstructions,
   stealthRegisterJurorFollowUps,
@@ -1005,11 +1006,11 @@ function wireDisputeActions(d, escrow) {
     if (!declined && !trackingInterrupted) rerender();
   });
   bind("replaceBtn", async () => {
-    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceJuryInstructions(d.id, 2)), statusEl, "Replace jury");
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceJuryInstructions(d.id, DEFAULT_DRAW_DELAY)), statusEl, "Replace jury");
     if (!declined && !trackingInterrupted) rerender();
   });
   bind("replaceAppealBtn", async () => {
-    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceAppealJuryInstructions(d.id, 2)), statusEl, "Replace appeal jury");
+    const { declined, trackingInterrupted } = await runTx(instructionsOp(replaceAppealJuryInstructions(d.id, DEFAULT_DRAW_DELAY)), statusEl, "Replace appeal jury");
     if (!declined && !trackingInterrupted) rerender();
   });
   bind("closeBtn", async () => {
@@ -1018,7 +1019,7 @@ function wireDisputeActions(d, escrow) {
   });
   bind("appealBtn", async () => {
     if (!walletReady()) return;
-    const operation = bucketOperation("open_appeal", { amount: APPEAL_FEE, disputeId: d.id, drawDelay: 2 });
+    const operation = bucketOperation("open_appeal", { amount: APPEAL_FEE, disputeId: d.id, drawDelay: DEFAULT_DRAW_DELAY });
     const { declined, trackingInterrupted } = await runTx(operation, statusEl, "Open appeal");
     if (!declined && !trackingInterrupted) rerender();
   });
@@ -1128,8 +1129,8 @@ function renderOpen() {
       <div class="card-actions mt-2"><a href="#/dispute/${flow.disputeId}" class="btn btn-primary btn-sm">Go to dispute #${fmt(flow.disputeId)}</a></div>` : `
       <div class="form-control mt-2">
         <label class="label"><span class="label-text">Draw delay (epochs after opening)</span></label>
-        <input id="drawDelayInput" class="input input-bordered" type="number" min="1" value="2">
-        <label class="label"><span class="label-text-alt">The jury is drawn this many epochs after the dispute opens. 2 is the usual choice.</span></label>
+        <input id="drawDelayInput" class="input input-bordered" type="number" min="1" value="${DEFAULT_DRAW_DELAY}">
+        <label class="label"><span class="label-text-alt">The jury is drawn this many epochs after the dispute opens. 1 is the fastest.</span></label>
       </div>
       <button id="openDisputeBtn" class="btn btn-primary btn-sm mt-3">Open the dispute</button>`}
     </div></div>

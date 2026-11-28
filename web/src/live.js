@@ -30,6 +30,7 @@ import {
   BOND_FLOOR,
   APPEAL_FEE,
   REVEAL_WINDOW,
+  MIN_DRAW_DELAY,
   VOTE_PAY,
   VOTE_REFUND,
   VOTE_SPLIT,
@@ -313,14 +314,19 @@ export function createMilestoneEscrowInstructions(arbitrator, payeeKeyHex, miles
 // opened the moment the user clicks, so 5 epochs (about an hour and
 // forty minutes, at about 20 minutes an epoch) is slack for the three
 // setup transactions, not a schedule.
-export const OPEN_DEADLINE_SLACK_EPOCHS = 5;
+export const OPEN_DEADLINE_SLACK_EPOCHS = 2;
 
 export function defaultDeadlineEpoch(epoch) {
   return epoch + OPEN_DEADLINE_SLACK_EPOCHS;
 }
 
 export const DEADLINE_HINT =
-  "The deadline is only the latest the funding and opening can happen by. They happen the moment you click, nothing waits for the deadline. An epoch is about 20 minutes, so 5 epochs gives about an hour and forty minutes of slack.";
+  "The deadline is only the latest the funding and opening can happen by. They happen the moment you click, nothing waits for the deadline. An epoch is about 20 minutes, so 2 epochs gives about forty minutes of slack.";
+
+// The default draw delay everywhere a jury is drawn: the template
+// minimum. A draw one epoch after opening is the fastest the court
+// allows, and every replacement or appeal draw uses the same default.
+export const DEFAULT_DRAW_DELAY = MIN_DRAW_DELAY;
 
 export function markDeliveredInstructions(escrowComponent, index = null) {
   // Payment escrow takes no index; milestone escrow takes the milestone

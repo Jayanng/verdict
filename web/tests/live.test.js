@@ -44,6 +44,7 @@ import {
   defaultDeadlineEpoch,
   DEADLINE_HINT,
   OPEN_DEADLINE_SLACK_EPOCHS,
+  DEFAULT_DRAW_DELAY,
   stealthRegisterJurorFollowUps,
   stealthFundFollowUps,
   stealthOpenAppealFollowUps,
@@ -56,9 +57,9 @@ import {
   disputeStatus,
 } from "../src/live.js";
 import { decodeCourtState, decodePaymentEscrowState } from "../src/state.js";
-import { decodeExecutionResult, chooseFundingPath, fetchTxResult, waitFinalized, submitAndFinalize } from "../src/live-client.js";
+import { decodeExecutionResult, chooseFundingPath, fetchTxResult, waitFinalized, submitAndFinalize, FINALIZE_POLL_DELAY_MS, FINALIZE_POLL_TRIES, APPROVAL_POLL_DELAY_MS, FETCH_RETRY_DELAY_MS } from "../src/live-client.js";
 import { ownerKeyOf } from "../src/address.js";
-import { VOTE_REFUND, VOTE_PAY } from "../src/verdict.js";
+import { VOTE_REFUND, VOTE_PAY, MIN_DRAW_DELAY } from "../src/verdict.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const readFixture = (name) =>
@@ -650,10 +651,10 @@ describe("resilient finalization tracking", () => {
 });
 
 describe("open a dispute: escrow deadline default", () => {
-  test("the default deadline is the live epoch plus 5, not plus 200", () => {
-    assert.equal(OPEN_DEADLINE_SLACK_EPOCHS, 5);
-    assert.equal(defaultDeadlineEpoch(39848), 39853);
-    assert.equal(defaultDeadlineEpoch(0), 5);
+  test("the default deadline is the live epoch plus 2, not plus 200", () => {
+    assert.equal(OPEN_DEADLINE_SLACK_EPOCHS, 2);
+    assert.equal(defaultDeadlineEpoch(39848), 39850);
+    assert.equal(defaultDeadlineEpoch(0), 2);
   });
 
   test("the deadline hint says it is only an expiry, not a wait", () => {
@@ -661,7 +662,27 @@ describe("open a dispute: escrow deadline default", () => {
     assert.match(DEADLINE_HINT, /happen the moment you click/);
     assert.match(DEADLINE_HINT, /nothing waits for the deadline/);
     assert.match(DEADLINE_HINT, /about 20 minutes/);
+    assert.match(DEADLINE_HINT, /2 epochs gives about forty minutes/);
     assert.doesNotMatch(DEADLINE_HINT, /three days/);
     assert.doesNotMatch(DEADLINE_HINT, /200 epochs/);
+    assert.doesNotMatch(DEADLINE_HINT, /hour and forty/);
+  });
+
+  test("the default draw delay is the template minimum, 1 epoch", () => {
+    assert.equal(DEFAULT_DRAW_DELAY, 1);
+    assert.equal(DEFAULT_DRAW_DELAY, MIN_DRAW_DELAY);
+  });
+});
+
+describe("polling waits are at their minimum", () => {
+  test("finalization is checked every 2 seconds, same 6 minute window as before", () => {
+    assert.equal(FINALIZE_POLL_DELAY_MS, 2000);
+    assert.equal(FINALIZE_POLL_TRIES, 180);
+    assert.equal((FINALIZE_POLL_TRIES * FINALIZE_POLL_DELAY_MS) / 1000, 360);
+  });
+
+  test("the wallet approval check runs every second, retry backoff starts at 1 second", () => {
+    assert.equal(APPROVAL_POLL_DELAY_MS, 1000);
+    assert.equal(FETCH_RETRY_DELAY_MS, 1000);
   });
 });

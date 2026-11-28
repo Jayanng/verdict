@@ -23,6 +23,16 @@ import { ownerKeyOf } from "./address.js";
 export const INDEXER = INDEXER_URL;
 export const MAINNET = "mainnet";
 
+// Polling waits, kept at their minimum: the user waits on mainnet,
+// never on the app. Finalization is checked every 2 seconds for up
+// to 180 tries, the same 6 minute window as before but noticed up to
+// 3 seconds sooner per check. The wallet approval check runs every
+// second. Retry backoff after a failed read starts at 1 second.
+export const FINALIZE_POLL_DELAY_MS = 2000;
+export const FINALIZE_POLL_TRIES = 180;
+export const APPROVAL_POLL_DELAY_MS = 1000;
+export const FETCH_RETRY_DELAY_MS = 1000;
+
 // ----- indexer reads -----
 
 // A fetch failure that says nothing about the transaction itself: the
@@ -38,7 +48,7 @@ function isTransientFetchError(error) {
   return false;
 }
 
-async function fetchJson(url, { timeoutMs = 20000, retries = 0, retryDelayMs = 2000 } = {}) {
+async function fetchJson(url, { timeoutMs = 20000, retries = 0, retryDelayMs = FETCH_RETRY_DELAY_MS } = {}) {
   let attempt = 0;
   for (;;) {
     const controller = new AbortController();
@@ -150,7 +160,7 @@ export function decodeExecutionResult(b64) {
 // with code TRACKING_INTERRUPTED carrying the transaction id: the
 // transaction was submitted and may still land, and that is never
 // reported as a failure.
-export async function waitFinalized(txId, { onStatus = null, tries = 72, delayMs = 5000, indexer = INDEXER, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
+export async function waitFinalized(txId, { onStatus = null, tries = FINALIZE_POLL_TRIES, delayMs = FINALIZE_POLL_DELAY_MS, indexer = INDEXER, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
   for (let i = 0; i < tries; i += 1) {
     let res;
     try {
@@ -355,7 +365,7 @@ export async function submitOperation(provider, operation, { onStatus = null } =
   if (onStatus) onStatus("waiting for approval in the wallet");
   let summary = null;
   for (let i = 0; i < 90; i += 1) {
-    await sleep(2000);
+    await sleep(APPROVAL_POLL_DELAY_MS);
     summary = await provider.request({
       method: "tari_getTransactionRequest",
       params: { requestId },
@@ -395,7 +405,7 @@ export async function submitOperation(provider, operation, { onStatus = null } =
 // of throwing: the transaction was submitted and may still land, and
 // that is never a failure. Throws with the chain's reason when the
 // wallet rejects, the user declines, or the call aborts.
-export async function submitAndFinalize(provider, operation, { onStatus = null, waitTries = 72, waitDelayMs = 5000, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
+export async function submitAndFinalize(provider, operation, { onStatus = null, waitTries = FINALIZE_POLL_TRIES, waitDelayMs = FINALIZE_POLL_DELAY_MS, fetchTimeoutMs = 30000, fetchRetries = 3 } = {}) {
   const result = await submitOperation(provider, operation, { onStatus });
   const txId = result.transactionId || result.transaction_id || null;
   if (!txId) {
