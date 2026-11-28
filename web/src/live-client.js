@@ -263,6 +263,29 @@ export async function connectWallet() {
   return finishConnect(provider, accounts, "sapient-extension");
 }
 
+// Reconnect silently to a wallet the user already authorized, without
+// opening the picker or popping anything up. Reads the authorized
+// accounts with tari_getAccounts, which never prompts; when the site
+// is not authorized it returns no accounts. Returns the same
+// connection shape as connectWallet, or null when there is nothing
+// to restore (no provider, no accounts, locked wallet).
+export async function restoreWallet({ timeoutMs = 4000 } = {}) {
+  const provider = await waitForProvider({ timeoutMs });
+  if (!provider) return null;
+  let accounts;
+  try {
+    accounts = await provider.request({ method: "tari_getAccounts" });
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(accounts) || accounts.length === 0) return null;
+  try {
+    return await finishConnect(provider, accounts, "sapient-extension");
+  } catch {
+    return null;
+  }
+}
+
 async function finishConnect(provider, accounts, wallet) {
   if (!Array.isArray(accounts) || accounts.length === 0) {
     throw new Error("the wallet returned no accounts");

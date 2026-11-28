@@ -70,6 +70,7 @@ import {
   fetchEscrowState,
   submitAndFinalize,
   connectWallet,
+  restoreWallet,
   disconnectWallet,
   fetchCapabilities,
   fetchTariBalance,
@@ -196,6 +197,8 @@ function renderEpochBadge() {
 
 function renderWalletButton() {
   const button = document.getElementById("walletBtn");
+  const disconnectBtn = document.getElementById("disconnectBtn");
+  if (disconnectBtn) disconnectBtn.classList.toggle("hidden", !wallet);
   if (!button) return;
   if (wallet) {
     button.textContent = shortAddr(wallet.walletAddress);
@@ -210,21 +213,40 @@ function renderWalletButton() {
   }
 }
 
-async function connect() {
+// The connection survives a page refresh: a flag in localStorage
+// records that the user connected, and the page silently restores
+// the connection on load. Only tapping Disconnect clears it.
+const WALLET_CONNECTED_KEY = "verdict:wallet-connected";
+
+function walletWasConnected() {
   try {
-    wallet = await connectWallet();
-  } catch (error) {
-    if (error && error.code === 4001) return false;
-    if (error && error.message === "no-wallet") {
-      alert("No wallet found. Install Sapient from sapient.tari.mw, then connect again.");
-      return false;
-    }
-    alert(`Could not connect the wallet: ${error.message || error}`);
+    return localStorage.getItem(WALLET_CONNECTED_KEY) === "1";
+  } catch {
     return false;
   }
-  if (wallet.network !== "mainnet") {
-    alert(`Your wallet is on ${wallet.network}. Switch it to mainnet to use Verdict, or the transactions will not land on the court.`);
+}
+
+function rememberWallet() {
+  try {
+    localStorage.setItem(WALLET_CONNECTED_KEY, "1");
+  } catch {
+    // Storage unavailable; the connection just will not survive a refresh.
   }
+}
+
+function forgetWallet() {
+  try {
+    localStorage.removeItem(WALLET_CONNECTED_KEY);
+  } catch {
+    // Nothing stored.
+  }
+}
+
+// Shared setup after a fresh connect and after a silent restore:
+// capabilities, balances, and the private view request, then render.
+// The network warning stays with connect() only, so a restore never
+// pops an alert on page load.
+async function afterConnect() {
   try {
     capabilities = await fetchCapabilities(wallet.provider);
   } catch {
@@ -248,6 +270,44 @@ async function connect() {
     }
   }
   renderWalletButton();
+}
+
+async function connect() {
+  try {
+    wallet = await connectWallet();
+  } catch (error) {
+    if (error && error.code === 4001) return false;
+    if (error && error.message === "no-wallet") {
+      alert("No wallet found. Install Sapient from sapient.tari.mw, then connect again.");
+      return false;
+    }
+    alert(`Could not connect the wallet: ${error.message || error}`);
+    return false;
+  }
+  if (wallet.network !== "mainnet") {
+    alert(`Your wallet is on ${wallet.network}. Switch it to mainnet to use Verdict, or the transactions will not land on the court.`);
+  }
+  await afterConnect();
+  rememberWallet();
+  return true;
+}
+
+// Silently restore a previous connection on page load, when the user
+// connected before and never tapped Disconnect. Never opens the
+// picker or shows a popup: a failed restore just leaves the wallet
+// disconnected and clears the flag.
+async function restore() {
+  if (!walletWasConnected()) return false;
+  try {
+    wallet = await restoreWallet();
+  } catch {
+    wallet = null;
+  }
+  if (!wallet) {
+    forgetWallet();
+    return false;
+  }
+  await afterConnect();
   return true;
 }
 
@@ -260,6 +320,7 @@ async function disconnect() {
   wallet = null;
   tariBalance = null;
   capabilities = {};
+  forgetWallet();
   renderWalletButton();
 }
 
@@ -1436,6 +1497,16 @@ async function init() {
       if (ok) route();
     });
   }
+  const disconnectBtn = document.getElementById("disconnectBtn");
+  if (disconnectBtn) {
+    disconnectBtn.addEventListener("click", async () => {
+      await disconnect();
+      route();
+    });
+  }
+  // A refresh never disconnects the wallet: restore the previous
+  // connection silently before the first render.
+  await restore();
   renderWalletButton();
   await refreshLive();
   route();

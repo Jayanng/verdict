@@ -57,7 +57,7 @@ import {
   disputeStatus,
 } from "../src/live.js";
 import { decodeCourtState, decodePaymentEscrowState } from "../src/state.js";
-import { decodeExecutionResult, chooseFundingPath, fetchTxResult, waitFinalized, submitAndFinalize, FINALIZE_POLL_DELAY_MS, FINALIZE_POLL_TRIES, APPROVAL_POLL_DELAY_MS, FETCH_RETRY_DELAY_MS } from "../src/live-client.js";
+import { decodeExecutionResult, chooseFundingPath, fetchTxResult, waitFinalized, submitAndFinalize, restoreWallet, FINALIZE_POLL_DELAY_MS, FINALIZE_POLL_TRIES, APPROVAL_POLL_DELAY_MS, FETCH_RETRY_DELAY_MS } from "../src/live-client.js";
 import { ownerKeyOf } from "../src/address.js";
 import { VOTE_REFUND, VOTE_PAY, MIN_DRAW_DELAY } from "../src/verdict.js";
 
@@ -684,5 +684,102 @@ describe("polling waits are at their minimum", () => {
   test("the wallet approval check runs every second, retry backoff starts at 1 second", () => {
     assert.equal(APPROVAL_POLL_DELAY_MS, 1000);
     assert.equal(FETCH_RETRY_DELAY_MS, 1000);
+  });
+});
+
+describe("wallet persistence: silent restore and Disconnect button", () => {
+  const WALLET_ADDRESS =
+    "otl_1emjzdplksm824rnrs8z57wkzrlf08n6ps5pdmhxd6ardp8ezgapjqpdd7neyptrdxy5zmlx3jqx4rgufrzeranzynrhs25lk5dxfy6ql6c60k";
+  const PAYEE_KEY = "cee42687f686ceaa8e6381c54f3ac21fd2f3cf418502dddccdd746d09f224743";
+
+  // A stub Sapient provider. methodsSeen records every method the
+  // app calls, so the tests can prove the restore never prompts.
+  function stubProvider(accounts, { throwOnGetAccounts = false } = {}) {
+    const methodsSeen = [];
+    const provider = {
+      isAvailable: true,
+      methodsSeen,
+      request: async ({ method }) => {
+        methodsSeen.push(method);
+        if (method === "tari_getAccounts") {
+          if (throwOnGetAccounts) throw new Error("method not supported");
+          return accounts;
+        }
+        if (method === "tari_requestAccounts") return accounts;
+        if (method === "tari_getNetwork") return "mainnet";
+        if (method === "tari_getWalletAddress") return WALLET_ADDRESS;
+        throw new Error(`unexpected method ${method}`);
+      },
+    };
+    return provider;
+  }
+
+  // Install a stub window carrying the provider, and return a
+  // function that puts the previous window back.
+  function setWindow(provider) {
+    const prev = globalThis.window;
+    globalThis.window = {
+      ...(provider ? { tari: provider } : {}),
+      addEventListener: () => {},
+    };
+    return () => {
+      if (prev === undefined) delete globalThis.window;
+      else globalThis.window = prev;
+    };
+  }
+
+  test("restore returns null when no wallet provider is present", async () => {
+    const restore = setWindow(null);
+    try {
+      assert.equal(await restoreWallet({ timeoutMs: 10 }), null);
+    } finally {
+      restore();
+    }
+  });
+
+  test("restore returns null when the wallet reports no authorized accounts", async () => {
+    const provider = stubProvider([]);
+    const restore = setWindow(provider);
+    try {
+      assert.equal(await restoreWallet({ timeoutMs: 10 }), null);
+    } finally {
+      restore();
+    }
+  });
+
+  test("restore returns null when tari_getAccounts is not supported", async () => {
+    const provider = stubProvider([ACCOUNT], { throwOnGetAccounts: true });
+    const restore = setWindow(provider);
+    try {
+      assert.equal(await restoreWallet({ timeoutMs: 10 }), null);
+    } finally {
+      restore();
+    }
+  });
+
+  test("restore reconnects silently with tari_getAccounts, never the picker path", async () => {
+    const provider = stubProvider([ACCOUNT]);
+    const restore = setWindow(provider);
+    try {
+      const wallet = await restoreWallet({ timeoutMs: 10 });
+      assert.ok(wallet);
+      assert.equal(wallet.account, ACCOUNT);
+      assert.equal(wallet.network, "mainnet");
+      assert.equal(wallet.walletAddress, WALLET_ADDRESS);
+      assert.equal(wallet.ownerKey, PAYEE_KEY);
+      // The silent read, not the prompting request: the restore
+      // must never call tari_requestAccounts, which would pop the
+      // wallet approval on every page load.
+      assert.ok(provider.methodsSeen.includes("tari_getAccounts"));
+      assert.ok(!provider.methodsSeen.includes("tari_requestAccounts"));
+    } finally {
+      restore();
+    }
+  });
+
+  test("the header has a visible Disconnect button, hidden until a wallet connects", () => {
+    const html = readFileSync(join(FIXTURES, "..", "..", "index.html"), "utf8");
+    assert.match(html, /<button id="disconnectBtn"[^>]*>Disconnect<\/button>/);
+    assert.match(html, /id="disconnectBtn" class="btn btn-outline btn-sm hidden"/);
   });
 });
