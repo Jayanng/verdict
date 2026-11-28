@@ -782,4 +782,23 @@ describe("wallet persistence: silent restore and Disconnect button", () => {
     assert.match(html, /<button id="disconnectBtn"[^>]*>Disconnect<\/button>/);
     assert.match(html, /id="disconnectBtn" class="btn btn-outline btn-sm hidden"/);
   });
+
+  test("the secondary call-to-action buttons have readable text on the dark cards", () => {
+    const html = readFileSync(join(FIXTURES, "..", "..", "index.html"), "utf8");
+    // "See dispute #0" sits on a black card: solid white background with
+    // black text, so the label is readable whatever daisyUI's .btn does.
+    const dispute0 = html.match(/<a class="([^"]*)" href="#\/" data-home-section="ruling">See dispute #0<\/a>/);
+    assert.ok(dispute0, "See dispute #0 button exists");
+    assert.match(dispute0[1], /\bbg-white\b/);
+    assert.match(dispute0[1], /\btext-black\b/);
+    assert.doesNotMatch(dispute0[1], /\btext-white\b/);
+    // "Read the first ruling" is the ghost button on the dark hero: its
+    // background is transparent and its text is white, which the live
+    // browser check confirms renders readable. It must never carry the
+    // bare text-white-with-no-background pattern that made "See dispute #0"
+    // invisible (white text on daisyUI's near-white .btn background).
+    const ruling = html.match(/<a class="([^"]*)" href="#\/" data-home-section="ruling">Read the first ruling<\/a>/);
+    assert.ok(ruling, "Read the first ruling button exists");
+    assert.match(ruling[1], /\bbg-transparent\b/);
+  });
 });
