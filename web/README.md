@@ -1,9 +1,11 @@
 # Web app
 
 Landing page and app for Verdict, the Ootle jury court. Static site, no build
-step. Everything on the page is live: reads come from the public mainnet
-indexer, writes go through the user's own Sapient wallet. There is no
-simulation, no sample data, and no hardcoded dispute value anywhere.
+step. Live at https://verdict-tari.vercel.app/. Everything on the page is
+live: reads come from the public mainnet indexer, writes go through the
+user's own Sapient wallet. There is no simulation, no sample data, and no
+hardcoded dispute value anywhere. The wallet connection stays across
+refreshes, and a Disconnect button sits next to the address.
 
 ## Run it
 
@@ -84,7 +86,8 @@ juror key), exactly as the template builds it.
 Timing windows are read from the live epoch: draw only at epoch D, commit
 valid up to D+1, reveal only at D+2, settle, replace, and close valid from
 D+3. The dispute page shows the live epoch, which windows are open now, and
-the next window by name.
+the next window by name. The escrow deadline defaults to the live epoch
+plus 2 and the draw delay defaults to 1, the fastest the court allows.
 
 ## Files
 
@@ -104,7 +107,7 @@ the next window by name.
 ## Tests
 
 ```sh
-npm test   # node --test tests/verdict.test.js tests/live.test.js, 76 tests
+npm test   # node --test tests/verdict.test.js tests/live.test.js, 99 tests
 ```
 
 `tests/verdict.test.js` checks the shared rules (panel derivation, vote
@@ -121,7 +124,10 @@ follow-ups on workspace id 1, escrow creation, commit, reveal, settle,
 claim, evidence), the vote commitment vector against the commitment on
 chain, the timing windows at each epoch of Dispute 0, the indexer response
 decoding from the real mainnet substates saved in `tests/fixtures/`, the
-address decoding, and the funding path choice.
+address decoding, the funding path choice, the silent wallet restore
+(`restoreWallet` reads the already-authorized accounts with
+`tari_getAccounts` and never opens the picker), and a static check that the
+Disconnect button exists in the header.
 
 The fixtures are the real mainnet court and payment escrow substates,
 fetched from the public indexer on 2026-11-27, plus the network response.
