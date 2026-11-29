@@ -68,6 +68,7 @@ import {
   fetchEpoch,
   fetchCourtState,
   fetchEscrowState,
+  fetchTxResult,
   submitAndFinalize,
   connectWallet,
   restoreWallet,
@@ -92,6 +93,13 @@ import {
   setTxResultFollowUp,
   closeTxResult,
 } from "./tx-modal.js";
+import {
+  RESUME_TX_NOTE,
+  resolveResumeInput,
+  resolveTxHash,
+  checkEscrowLive,
+  flowFromResume,
+} from "./resume.js";
 
 const REPO = "https://github.com/Jayanng/verdict";
 
@@ -1174,7 +1182,34 @@ function saveOpenFlow(flow) {
   }
 }
 
-function renderOpen() {
+// The live state of a saved open flow, read from the indexer: the
+// escrow's real funding state and any dispute already opened on it.
+// Saved flags are never trusted on their own. Returns {escrow} with
+// the live record, {pendingTx} when a creation was submitted but
+// its address never came back, {error} when the live read failed
+// (the page then falls back to the saved flags), or null when
+// there is nothing saved to check.
+async function loadOpenLive(flow) {
+  if (!flow.escrow && !flow.createTx) return null;
+  try {
+    await refreshLive();
+    if (liveError) throw new Error(liveError);
+  } catch (error) {
+    return { error: `The live state could not be checked just now (${error.message || error}). The saved record is shown instead.` };
+  }
+  if (!flow.escrow) return { pendingTx: flow.createTx };
+  try {
+    const record = await checkEscrowLive(flow.escrow, {
+      fetchEscrowState: fetchEscrowCached,
+      disputes: court ? court.disputes : [],
+    });
+    return { escrow: record };
+  } catch (error) {
+    return { error: error.message || String(error) };
+  }
+}
+
+async function renderOpen() {
   if (liveError || epoch === null) {
     page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
     <h1 class="text-3xl font-bold">Open a dispute</h1>
@@ -1184,14 +1219,78 @@ function renderOpen() {
     return;
   }
   const flow = loadOpenFlow();
+  let live = null;
+  if (flow.escrow || flow.createTx) {
+    // A saved flow is checked live before it is shown, so the steps
+    // reflect the chain, not a stale flag.
+    const hashAtStart = location.hash;
+    page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
+    <h1 class="text-3xl font-bold">Open a dispute</h1>
+    <p class="text-black/60 mt-4"><span class="loading loading-spinner loading-sm"></span> Checking the live state of your escrow…</p>
+  </section>`;
+    live = await loadOpenLive(flow);
+    // The user may have navigated away while the check ran; never
+    // paint the open page over the page they are on now.
+    if (location.hash !== hashAtStart) return;
+    if (live && live.escrow) {
+      // The live check verified the funding and dispute state: keep
+      // the saved record honest, so a later read that fails still
+      // shows the last verified state instead of a stale flag.
+      const record = live.escrow;
+      flow.amount = record.remaining;
+      flow.type = record.kind;
+      flow.deadline = record.deadline;
+      if (record.isFunded) flow.fundedLive = true;
+      if (record.disputeId !== null && record.disputeId !== undefined) {
+        flow.disputeId = record.disputeId;
+      }
+      saveOpenFlow(flow);
+    }
+  }
+  renderOpenPage(flow, live);
+}
+
+function renderOpenPage(flow, live) {
+  const liveRecord = live && live.escrow ? live.escrow : null;
+  const liveFailed = live && live.error ? live.error : null;
+  const isFunded = liveRecord
+    ? liveRecord.isFunded
+    : flow.fundedLive === true || Boolean(flow.fundTx);
+  const disputeId =
+    liveRecord && liveRecord.disputeId !== null && liveRecord.disputeId !== undefined
+      ? liveRecord.disputeId
+      : flow.disputeId;
+  const amountToFund = liveRecord ? liveRecord.remaining : flow.amount;
+  const deadlinePassed =
+    liveRecord && epoch !== null && Number(liveRecord.deadline) <= epoch && !isFunded;
   page.innerHTML = `<section class="max-w-3xl mx-auto px-4 py-10">
     <h1 class="text-3xl font-bold">Open a dispute</h1>
     <p class="text-black/60 mt-1">Three live transactions, each approved in your wallet: create the escrow, fund it, then open the dispute. Live epoch ${fmt(epoch)}.</p>
     ${liveNote(`Everything here is real. The escrow is created on mainnet, funded from your wallet, and the dispute opens on the court. Nothing is a demo.`)}
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Resume an escrow</h3>
+      <p class="text-sm text-black/60">Created an escrow and lost the page? Paste its escrow address (component_…) or the transaction hash from the creation, and the page picks the flow up at the right step.</p>
+      <div class="form-control mt-2">
+        <input id="resumeInput" class="input input-bordered font-mono text-xs" placeholder="component_… or transaction hash">
+      </div>
+      <p class="text-xs text-black/60 mt-1">${esc(RESUME_TX_NOTE)}</p>
+      <p id="resumeStatus" class="text-sm mt-2 hidden"></p>
+      <button id="resumeBtn" class="btn btn-outline btn-sm mt-2">Resume</button>
+    </div></div>
+    ${!flow.escrow && flow.createTx ? `
+    <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
+      <h3 class="card-title text-base">Escrow creation was submitted</h3>
+      <p class="text-sm">The escrow may have been created, but the site did not get its address back. Transaction <span class="font-mono text-xs break-all">${esc(flow.createTx)}</span>.</p>
+      <p class="text-sm mt-1">Check the transaction to pick the escrow up. This works while the indexer still holds the result; for an older transaction, paste the escrow address in "Resume an escrow" above instead.</p>
+      <p id="pendingTxStatus" class="text-sm mt-2 hidden"></p>
+      <div class="card-actions mt-2"><button id="checkPendingTxBtn" class="btn btn-outline btn-sm">Check the transaction</button></div>
+    </div></div>` : ""}
     <div id="openStatus" class="alert alert-info shadow-sm hidden mt-4"><span></span></div>
     <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
       <h3 class="card-title text-base">Step 1 · Create the escrow</h3>
-      ${flow.escrow ? `<p class="text-sm">Escrow created: <span class="font-mono text-xs break-all">${esc(flow.escrow)}</span>${flow.createTx ? ` · transaction ${esc(shortTx(flow.createTx))}` : ""}</p>` : `
+      ${flow.escrow ? `<p class="text-sm">Escrow created: <span class="font-mono text-xs break-all">${esc(flow.escrow)}</span>${flow.createTx ? ` · transaction ${esc(shortTx(flow.createTx))}` : ""}</p>
+      ${liveRecord ? `<p class="text-sm mt-1">${liveRecord.isFunded ? `Funded: ${fmt(liveRecord.funded)} of ${fmt(liveRecord.total)} µTari, read live from the chain.` : `Not funded yet: ${fmt(liveRecord.remaining)} of ${fmt(liveRecord.total)} µTari still to go, read live from the chain.`}${liveRecord.disputeId !== null && liveRecord.disputeId !== undefined ? ` Dispute #${fmt(liveRecord.disputeId)} is already open on this escrow.` : ""}</p>` : liveFailed ? `<p class="text-sm mt-1 text-black/60">${esc(liveFailed)}</p>` : ""}
+      ${deadlinePassed ? `<p class="text-sm mt-1">The deadline epoch has passed, so this escrow can no longer be funded. Start over below to create a new one.</p>` : ""}` : `
       <div class="form-control mt-2">
         <label class="label"><span class="label-text">Escrow type</span></label>
         <select id="escrowTypeSel" class="select select-bordered">
@@ -1217,15 +1316,15 @@ function renderOpen() {
     </div></div>
     <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
       <h3 class="card-title text-base">Step 2 · Fund the escrow</h3>
-      ${!flow.escrow ? `<p class="text-sm text-black/60">Create the escrow first.</p>` : flow.fundTx ? `<p class="text-sm">Funded: transaction ${esc(shortTx(flow.fundTx))}.</p>` : `
-      <p class="text-sm">Fund <b id="fundAmountLabel">${flow.amount ? fmt(flow.amount) : ""} µTari</b> into the escrow from your wallet. When your private balance covers it, the funds move privately; otherwise they move from your public balance. The fee is paid from your public balance either way.</p>
+      ${!flow.escrow ? `<p class="text-sm text-black/60">Create the escrow first.</p>` : isFunded ? `<p class="text-sm">Funded: ${liveRecord ? `${fmt(liveRecord.funded)} of ${fmt(liveRecord.total)} µTari, read live from the chain.` : flow.fundTx ? `transaction ${esc(shortTx(flow.fundTx))}.` : "checked live earlier."}</p>` : `
+      <p class="text-sm">Fund <b id="fundAmountLabel">${amountToFund ? fmt(amountToFund) : ""} µTari</b> into the escrow from your wallet. When your private balance covers it, the funds move privately; otherwise they move from your public balance. The fee is paid from your public balance either way.</p>
       <button id="fundEscrowBtn" class="btn btn-primary btn-sm mt-3">Fund the escrow</button>`}
     </div></div>
     <div class="card bg-base-100 shadow-sm border border-black/10 mt-4"><div class="card-body">
       <h3 class="card-title text-base">Step 3 · Open the dispute</h3>
-      ${!flow.escrow ? `<p class="text-sm text-black/60">Create and fund the escrow first.</p>` : !flow.fundTx ? `<p class="text-sm text-black/60">Fund the escrow first.</p>` : flow.disputeId !== undefined && flow.disputeId !== null ? `
-      <p class="text-sm">Dispute #${fmt(flow.disputeId)} is open on the court.</p>
-      <div class="card-actions mt-2"><a href="#/dispute/${flow.disputeId}" class="btn btn-primary btn-sm">Go to dispute #${fmt(flow.disputeId)}</a></div>` : `
+      ${!flow.escrow ? `<p class="text-sm text-black/60">Create and fund the escrow first.</p>` : !isFunded ? `<p class="text-sm text-black/60">Fund the escrow first.</p>` : disputeId !== undefined && disputeId !== null ? `
+      <p class="text-sm">Dispute #${fmt(disputeId)} is open on the court.</p>
+      <div class="card-actions mt-2"><a href="#/dispute/${disputeId}" class="btn btn-primary btn-sm">Go to dispute #${fmt(disputeId)}</a></div>` : `
       <div class="form-control mt-2">
         <label class="label"><span class="label-text">Draw delay (epochs after opening)</span></label>
         <input id="drawDelayInput" class="input input-bordered" type="number" min="1" value="${DEFAULT_DRAW_DELAY}">
@@ -1235,7 +1334,7 @@ function renderOpen() {
     </div></div>
     <div class="mt-4 flex gap-2">
       <a href="#/app" class="btn btn-outline btn-sm">Back to disputes</a>
-      ${flow.escrow || flow.disputeId !== undefined ? `<button id="openStartOverBtn" class="btn btn-ghost btn-sm">Start over</button>` : ""}
+      ${flow.escrow || flow.createTx || flow.disputeId !== undefined ? `<button id="openStartOverBtn" class="btn btn-ghost btn-sm">Start over</button>` : ""}
     </div>
   </section>`;
   wireOpen();
@@ -1244,6 +1343,82 @@ function renderOpen() {
 function wireOpen() {
   const statusEl = document.getElementById("openStatus");
   const flow = loadOpenFlow();
+  // The indexer functions the resume lookup reads live from. The
+  // court list is read fresh for the dispute check; a failure
+  // there only means an already-open dispute shows up after the
+  // next refresh instead of now.
+  const resumeDeps = async () => {
+    let disputes = court ? court.disputes : [];
+    try {
+      disputes = (await fetchCourtState()).disputes;
+    } catch {
+      // Keep the list already loaded.
+    }
+    return {
+      fetchEscrowState: fetchEscrowCached,
+      fetchCourtState,
+      fetchTxResult,
+      decodeExecutionResult,
+      disputes,
+    };
+  };
+  const resumeBtn = document.getElementById("resumeBtn");
+  if (resumeBtn) {
+    resumeBtn.addEventListener("click", async () => {
+      const input = document.getElementById("resumeInput");
+      const status = document.getElementById("resumeStatus");
+      const value = input ? input.value.trim() : "";
+      if (!value) {
+        if (status) {
+          status.classList.remove("hidden");
+          status.textContent = "Paste an escrow address or a transaction hash first.";
+        }
+        return;
+      }
+      resumeBtn.disabled = true;
+      if (status) {
+        status.classList.remove("hidden");
+        status.textContent = "Checking the live record…";
+      }
+      try {
+        const record = await resolveResumeInput(value, await resumeDeps());
+        saveOpenFlow(flowFromResume(record, loadOpenFlow()));
+        route();
+      } catch (error) {
+        if (status) {
+          status.classList.remove("hidden");
+          status.textContent = error.message || String(error);
+        }
+      } finally {
+        resumeBtn.disabled = false;
+      }
+    });
+  }
+  const checkPendingBtn = document.getElementById("checkPendingTxBtn");
+  if (checkPendingBtn) {
+    checkPendingBtn.addEventListener("click", async () => {
+      const status = document.getElementById("pendingTxStatus");
+      const txId = flow.createTx;
+      if (!txId) return;
+      checkPendingBtn.disabled = true;
+      if (status) {
+        status.classList.remove("hidden");
+        status.textContent = "Checking the transaction…";
+      }
+      try {
+        const record = await resolveTxHash(txId, await resumeDeps());
+        saveOpenFlow(flowFromResume(record, loadOpenFlow()));
+        route();
+      } catch (error) {
+        if (status) {
+          status.classList.remove("hidden");
+          status.textContent = error.message || String(error);
+        }
+      } finally {
+        checkPendingBtn.disabled = false;
+      }
+    });
+  }
   const typeSel = document.getElementById("escrowTypeSel");
   if (typeSel) {
     typeSel.addEventListener("change", () => {
@@ -1310,15 +1485,25 @@ function wireOpen() {
         const { transactionId, finalized, declined, trackingInterrupted, failed } = await runTx(instructionsOp(instructions), statusEl, "Create escrow");
         if (declined) return;
         // Tracking interrupted means the escrow may have been created
-        // but its address cannot be read yet. The status already
-        // shows the transaction hash; stay on the page with it.
-        if (trackingInterrupted) return;
+        // but its address cannot be read yet. Keep the transaction
+        // hash: the recovery card on this page picks the escrow up
+        // from it once the indexer holds the result.
+        if (trackingInterrupted) {
+          saveOpenFlow({ ...loadOpenFlow(), createTx: transactionId });
+          route();
+          return;
+        }
         // A real failure is already shown in the result modal; there
         // is no escrow address to read from the result.
         if (failed) return;
         const created = decodeExecutionResult(finalized.execution_result);
         if (typeof created !== "string" || !created.startsWith("component_")) {
-          throw new Error(`the escrow was created (transaction ${shortTx(transactionId)}) but its component address could not be read from the result; check the transaction on the indexer`);
+          // The escrow was created but its address could not be read
+          // from the result. Keep the transaction hash the same way:
+          // the recovery card picks it up from the indexer.
+          saveOpenFlow({ ...loadOpenFlow(), createTx: transactionId });
+          route();
+          return;
         }
         saveOpenFlow({ ...loadOpenFlow(), escrow: created, createTx: transactionId, amount, type, deadline });
         route();
@@ -1339,10 +1524,13 @@ function wireOpen() {
         // A real failure is already shown in the result modal; do
         // not record a funding transaction that never landed.
         if (failed) return;
-        saveOpenFlow({ ...loadOpenFlow(), fundTx: transactionId });
-        // Tracking interrupted: the funding may still land. Keep the
-        // submitted message visible instead of routing away from it.
+        // Tracking interrupted: the funding may still land, but it
+        // is not recorded as funded. The page re-reads the live
+        // funding state instead, so it never claims funded on a
+        // guess. Keep the submitted message visible instead of
+        // routing away from it.
         if (trackingInterrupted) return;
+        saveOpenFlow({ ...loadOpenFlow(), fundTx: transactionId });
         route();
       } catch (error) {
         statusEl.classList.remove("hidden");
